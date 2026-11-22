@@ -38,6 +38,8 @@
 #include "include/rahash.h"
 #include "include/rawatch.h"
 #include "include/ranet.h"
+
+#include <delaythread.h>
 #include "include/gui.h"
 #include "include/discsupport.h"
 
@@ -47,77 +49,96 @@
    memory, so a disc needs no writable device at all. */
 #define DISC_WL_PATH "mass0:"
 
-/* sceCdGetDiskType answers SCECdDETCT while the drive is still working
-   out what it is holding. Bounded, so a drive that never settles
-   reports a failure instead of hanging the menu. */
-#define DISC_DETECT_TRIES 2000
+/* Disc error codes: one per place a check or a launch can fail. The
+   screen shows only the number; the hash log adds the detail value. */
+#define DISC_ERR_TRAY_OPEN  1
+#define DISC_ERR_NO_DISC    2
+#define DISC_ERR_DISC_TYPE  3
+#define DISC_ERR_SYSTEM_CNF 4
+#define DISC_ERR_HASH       5
 
-static int discWaitReady(char *why, int whysz)
+/* Polls the disc type every DISC_DETECT_PAUSE_MS while the drive
+   reports it is still detecting, for at most DISC_DETECT_MS. */
+#define DISC_DETECT_MS       10000
+#define DISC_DETECT_PAUSE_MS 50
+
+static int discDetecting(int type)
 {
-    int type, i;
+    return type == SCECdDETCT || type == SCECdDETCTCD || type == SCECdDETCTDVDS || type == SCECdDETCTDVDD;
+}
 
-    if (sceCdStatus() == SCECdErOPENS) {
-        if (why != NULL)
-            snprintf(why, whysz, "The disc tray is open");
-        return -1;
-    }
+/* Returns 0 when the drive holds a PS2 disc, else a disc error code.
+   type receives the last disc type the drive reported. */
+static int discWaitReady(int *type)
+{
+    int waited;
 
-    for (i = 0; i < DISC_DETECT_TRIES; i++) {
-        type = sceCdGetDiskType();
+    *type = -1;
 
-        if (type != SCECdDETCT && type != SCECdDETCTCD && type != SCECdDETCTDVDS &&
-            type != SCECdDETCTDVDD)
+    if (sceCdStatus() == SCECdErOPENS)
+        return DISC_ERR_TRAY_OPEN;
+
+    for (waited = 0; waited < DISC_DETECT_MS; waited += DISC_DETECT_PAUSE_MS) {
+        *type = sceCdGetDiskType();
+        if (!discDetecting(*type))
             break;
+        DelayThread(DISC_DETECT_PAUSE_MS * 1000);
     }
 
-    type = sceCdGetDiskType();
-    if (type == SCECdNODISC) {
-        if (why != NULL)
-            snprintf(why, whysz, "No disc in the drive");
-        return -2;
-    }
+    *type = sceCdGetDiskType();
+    if (*type == SCECdNODISC)
+        return DISC_ERR_NO_DISC;
 
     sceCdDiskReady(0);
-    type = sceCdGetDiskType();
+    *type = sceCdGetDiskType();
 
-    if (type != SCECdPS2DVD && type != SCECdPS2CD && type != SCECdPS2CDDA) {
-        if (why != NULL)
-            snprintf(why, whysz, "Not a PlayStation 2 disc (type %d)", type);
-        return -3;
-    }
-
-    LOG("RA: disc ready, type %d\n", type);
+    if (*type != SCECdPS2DVD && *type != SCECdPS2CD && *type != SCECdPS2CDDA)
+        return DISC_ERR_DISC_TYPE;
 
     {
-        /* Into the hash log: a disc that is not what we assumed is
-           otherwise indistinguishable from one we cannot read. */
         char line[48];
 
-        snprintf(line, sizeof(line), "1-disc-ready type=%d", type);
+        snprintf(line, sizeof(line), "1-disc-ready type=%d", *type);
         raHashStep(line);
     }
 
+    LOG("RA: disc ready, type %d\n", *type);
     return 0;
 }
 
-int discGetStartup(char *out, int max, char *why, int whysz)
+int discGetStartup(char *out, int max, int *detail)
 {
-    int ret;
+    int ret, value;
 
     out[0] = '\0';
 
-    ret = discWaitReady(why, whysz);
-    if (ret != 0)
-        return ret;
-
-    ret = raDiscBootFile(out, max);
-    if (ret != 0) {
-        if (why != NULL)
-            snprintf(why, whysz, "Could not read SYSTEM.CNF from the disc (%d)", ret);
-        return -4;
+    ret = discWaitReady(&value);
+    if (ret == 0) {
+        value = raDiscBootFile(out, max);
+        if (value != 0)
+            ret = DISC_ERR_SYSTEM_CNF;
     }
 
-    return 0;
+    if (detail != NULL)
+        *detail = value;
+    return ret;
+}
+
+/* Shows a disc error as its code and writes the code and detail to the
+   hash log. */
+static void discShowError(int code, int detail, const char *startup)
+{
+    char line[48], second[24];
+
+    LOG("RA: disc error %d, detail %d\n", code, detail);
+
+    snprintf(line, sizeof(line), "1-disc-error %d detail=%d", code, detail);
+    raHashStep(line);
+    snprintf(line, sizeof(line), "error %d, detail %d", code, detail);
+    raHashLogAdd("(disc)", startup[0] ? startup : "-", line);
+
+    snprintf(second, sizeof(second), "Error %d", code);
+    guiShowRANotice("The disc could not be read", second);
 }
 
 /* ------------------------------------------------------------------ */
@@ -129,25 +150,21 @@ static volatile int disc_check_busy = 0;
 
 static void discCheckWorker(void)
 {
-    char startup[16], hash[33], why[96], info[96], info2[96];
-    int q;
+    char startup[16], hash[33], info[96], info2[96];
+    int q, code, detail;
 
     raHashLogOpen(DISC_WL_PATH);
     raHashSetStepLog(&raHashStep);
 
-    why[0] = '\0';
-
-    if (discGetStartup(startup, sizeof(startup), why, sizeof(why)) != 0) {
-        raHashStep("1-no-disc");
-        raHashLogAdd("(disc)", "-", why);
-        guiShowRANotice(why[0] ? why : "The disc could not be read", NULL);
+    code = discGetStartup(startup, sizeof(startup), &detail);
+    if (code != 0) {
+        discShowError(code, detail, startup);
         goto done;
     }
 
-    if (raHashDisc(startup, hash) != 0) {
-        raHashStep("5-disc-hash-failed");
-        raHashLogAdd("(disc)", startup, "NOT HASHED");
-        guiShowRANotice("The disc could not be hashed", startup);
+    detail = raHashDisc(startup, hash);
+    if (detail != 0) {
+        discShowError(DISC_ERR_HASH, detail, startup);
         goto done;
     }
 
@@ -180,12 +197,12 @@ int discCheckSupportDeferred(void)
 
 void discLaunch(void)
 {
-    char startup[16], why[96];
+    char startup[16];
+    int code, detail;
 
-    why[0] = '\0';
-
-    if (discGetStartup(startup, sizeof(startup), why, sizeof(why)) != 0) {
-        guiShowRANotice(why[0] ? why : "The disc could not be read", NULL);
+    code = discGetStartup(startup, sizeof(startup), &detail);
+    if (code != 0) {
+        discShowError(code, detail, startup);
         return;
     }
 

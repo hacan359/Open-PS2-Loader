@@ -156,7 +156,7 @@ static void TakeNodes(const struct ra_node *nodes, unsigned int count)
    Module storage is the one region below the game that survives the
    launch, because the IOP modules in it are reloaded at every IOP
    reset. The block follows them and is sized to the set: a few hundred
-   bytes for most games, 17 KB at the ceilings.
+   bytes for most games, under 40 KB at the ceilings.
 
    Layout, in words: entries[count], then nodes as (w, offset) pairs,
    then two scratch words per node for ee_core, then one scale per

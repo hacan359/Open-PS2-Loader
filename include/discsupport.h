@@ -3,9 +3,9 @@
 #define __DISCSUPPORT_H__
 
 /* Reads the boot executable name off the disc, e.g. "SLUS_210.65".
-   Returns 0 on success; why (may be NULL) receives a line for the
-   notice popup when it fails. */
-int discGetStartup(char *out, int max, char *why, int whysz);
+   Returns 0 on success, else a disc error code; detail (may be NULL)
+   receives the drive's or the reader's own value for the log. */
+int discGetStartup(char *out, int max, int *detail);
 
 /* Hashes the disc and asks the PC client whether RetroAchievements
    knows it, exactly as "RA: check game support" does for an image.

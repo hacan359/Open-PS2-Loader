@@ -90,6 +90,7 @@
 #define RA_CHUNK         896   /* agreed with the PC; rule 3 in the header */
 #define RA_RECV_MAX      992   /* cap for one recvfrom; rule 3 */
 #define RA_TRY           12    /* attempts per request */
+#define RA_TRY_CHUNK     60    /* attempts per list chunk, after the PC said OK */
 #define RA_POLL_MS       25    /* pause between polls for a reply */
 /* How many times to ask again while the PC answers WAIT, and the pause
    between rounds. Identifying the image is a live request to the
@@ -100,7 +101,7 @@
    not running" stays a fast failure. */
 #define RA_WAIT_ROUNDS   20
 #define RA_WAIT_PAUSE_MS 500
-#define RA_MAX_BYTES     (20 * 1024) /* 4096 entries, 256 chains, the hash and the headers */
+#define RA_MAX_BYTES     (24 * 1024) /* 4096 entries, 512 chains, the hash and the headers */
 
 /* Per-call non-blocking receive. The socket is also set non-blocking via
    fcntl (see open_pc_socket), but on the menu's netman lwIP stack that
@@ -124,8 +125,8 @@ static unsigned char g_wl[RA_MAX_BYTES];
    The socket is non-blocking; SO_RCVTIMEO is not to be trusted on this
    stack. With several targets the attempts take turns; the one that
    answers moves to to[0] and *nto drops to 1, so later requests are not
-   answered twice. */
-static int ask(int sock, struct sockaddr_in *to, int *nto, const char *req, char *out, int outmax)
+   answered twice. tries is the number of sends before giving up. */
+static int ask(int sock, struct sockaddr_in *to, int *nto, const char *req, char *out, int outmax, int tries)
 {
     int t;
 
@@ -135,7 +136,7 @@ static int ask(int sock, struct sockaddr_in *to, int *nto, const char *req, char
     if (asklen > RA_RECV_MAX)
         asklen = RA_RECV_MAX;
 
-    for (t = 0; t < RA_TRY; t++) {
+    for (t = 0; t < tries; t++) {
         struct sockaddr_in from;
         socklen_t fromlen = sizeof(from);
         int w, k = t % *nto;
@@ -343,7 +344,7 @@ int raAskPC(const char *hash, const char *serial, const char *savepath,
     snprintf(req, sizeof(req), "RAQ1 %s %s%s", hash, serial, myaddr);
     LOG("RA: asking the PC about %s\n", hash);
 
-    got = ask(sock, to, &nto, req, g_rx, sizeof(g_rx));
+    got = ask(sock, to, &nto, req, g_rx, sizeof(g_rx), RA_TRY);
     if (got <= 0) {
         LOG("RA: no reply from the PC\n");
         disconnect(sock);
@@ -359,7 +360,7 @@ int raAskPC(const char *hash, const char *serial, const char *savepath,
             LOG("RA: PC is asking the server, waiting (%d)\n", w + 1);
 
             DelayThread(RA_WAIT_PAUSE_MS * 1000);
-            got = ask(sock, to, &nto, req, g_rx, sizeof(g_rx));
+            got = ask(sock, to, &nto, req, g_rx, sizeof(g_rx), RA_TRY);
             if (got <= 0) {
                 LOG("RA: PC went silent while identifying the image\n");
                 disconnect(sock);
@@ -451,7 +452,7 @@ int raAskPC(const char *hash, const char *serial, const char *savepath,
         /* A reply carrying another chunk's index is a leftover from an
            earlier request: ask again rather than fail. */
         for (attempt = 0; attempt < 3; attempt++) {
-            got = ask(sock, to, &nto, req, g_rx, sizeof(g_rx));
+            got = ask(sock, to, &nto, req, g_rx, sizeof(g_rx), RA_TRY_CHUNK);
             if (got <= 0) {
                 LOG("RA: chunk %d did not arrive\n", i);
                 disconnect(sock);

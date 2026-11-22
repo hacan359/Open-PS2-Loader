@@ -1106,9 +1106,11 @@ int sbTestPCLinkDeferred(void)
     return 1;
 }
 
+/* Shows the outcome of raAskPC. A failure shows one line and its code,
+   the negated return value; the hash log gets the same code. */
 void raShowAskResult(int q, const char *what, const char *info, const char *info2, const char *hash)
 {
-    char line[96];
+    char line[96], code[24];
 
     if (q == 0) {
         raHashStep("7-list-received");
@@ -1122,16 +1124,14 @@ void raShowAskResult(int q, const char *what, const char *info, const char *info
         raHashStep("7-pc-still-identifying");
         snprintf(line, sizeof(line), "The PC is still identifying the %s", what);
         guiShowRANotice(line, "Try again in a few seconds");
-    } else if (q == -1) {
-        /* No UDP socket, so nothing was ever sent: say that, not that
-           the PC never heard us. */
-        raHashStep("7-no-socket-on-console");
-        guiShowRANotice("The console could not open a network socket",
-                        "Restart the console, or check the ETH device in settings");
     } else {
-        raHashStep("7-pc-did-not-answer");
-        guiShowRANotice("The PC client did not answer",
-                        "Check that xerabora runs, or try 'RA: test PC connection'");
+        snprintf(line, sizeof(line), "7-ask-error %d", -q);
+        raHashStep(line);
+        snprintf(code, sizeof(code), "Error %d", -q);
+        if (q == -2)
+            guiShowRANotice("The PC client did not answer", code);
+        else
+            guiShowRANotice("The check did not finish", code);
     }
 }
 
