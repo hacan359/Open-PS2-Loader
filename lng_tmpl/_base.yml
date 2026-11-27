@@ -720,3 +720,9 @@ gui_strings:
   string: RA client IP
 - label: HINT_RA_PC_IP
   string: Behind a router, the PC's address; 0.0.0.0 asks by broadcast
+- label: RA_NETPAD
+  string: RA network gamepad (experimental)
+- label: HINT_RA_NETPAD
+  string: Buttons from the xeRAbora PAD tab, in this menu and in games on port 1
+- label: NETPAD_MODE
+  string: Network (xeRAbora)

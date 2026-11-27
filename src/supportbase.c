@@ -799,13 +799,22 @@ int sbPrepare(base_game_info_t *game, config_set_t *configSet, int size_cdvdman,
         configGetInt(configGame, CONFIG_ITEM_PADEMUSETTINGS, &gPadEmuSettings);
     }
 
+    /* With no pad emulator configured, or one with no port ticked, the
+       network gamepad gets port 1. */
+    if (gRANetPad && (!gEnablePadEmu || ((gPadEmuSettings >> 8) & 0xFF) == 0)) {
+        gEnablePadEmu = 1;
+        gPadEmuSettings = PADEMU_SOURCE_NET | (1 << 8);
+    }
+
     if (configGetInt(configSet, CONFIG_ITEM_PADMACROSOURCE, &gPadMacroSource)) {
         configGetInt(configSet, CONFIG_ITEM_PADMACROSETTINGS, &gPadMacroSettings);
     } else {
         configGetInt(configGame, CONFIG_ITEM_PADMACROSETTINGS, &gPadMacroSettings);
     }
 
-    if (gEnablePadEmu) {
+    /* The network source brings no USB driver of its own, so the game
+       keeps its own. */
+    if (gEnablePadEmu && (gPadEmuSettings & 0xFF) != PADEMU_SOURCE_NET) {
         settings->fakemodule_flags |= FAKE_MODULE_FLAG_USBD;
     }
 #endif
@@ -1018,7 +1027,10 @@ void sbCreateFolders(const char *path, int createDiscImgFolders)
    time. */
 int sbLoadWatchList(const char *path, const char *file)
 {
-    int n = LoadWatchList(path, file);
+    int n;
+
+    raNetPadMenuStop();
+    n = LoadWatchList(path, file);
 
     raLaunchNote("wl-from-device", n, 0);
 
@@ -1035,6 +1047,14 @@ int sbLoadWatchList(const char *path, const char *file)
         raLaunchNetworkUp();
         n = GetWatchCount();
     }
+
+#ifdef PADEMU
+    /* The network gamepad needs the adapter up too, and does not work
+       for a game from a share; without either the real pads stay. */
+    if (gEnablePadEmu && (gPadEmuSettings & 0xFF) == PADEMU_SOURCE_NET &&
+        (strncmp(path, "smb", 3) == 0 || !raLaunchNetPadUsable()))
+        gEnablePadEmu = 0;
+#endif
 
     return n;
 }

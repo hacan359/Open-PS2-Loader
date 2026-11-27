@@ -498,6 +498,11 @@ static unsigned int sendIrxKernelRAM(const char *startup, const char *mode_str, 
        telemetry loads exactly what a build without RA would. */
     if (GetWatchCount() > 0)
         modules |= CORE_IRX_ETH;
+#ifdef PADEMU
+    /* The network gamepad arrives through the same modules. */
+    if (gEnablePadEmu && (gPadEmuSettings & 0xFF) == PADEMU_SOURCE_NET)
+        modules |= CORE_IRX_ETH;
+#endif
 
     irxtable = (irxtab_t *)ModuleStorage;
     irxptr_tab = (irxptr_t *)((unsigned char *)irxtable + sizeof(irxtab_t));
@@ -537,7 +542,7 @@ static unsigned int sendIrxKernelRAM(const char *startup, const char *mode_str, 
     }
 
 #ifdef PADEMU
-#define PADEMU_ARG || gEnablePadEmu
+#define PADEMU_ARG || (gEnablePadEmu && (gPadEmuSettings & 0xFF) != PADEMU_SOURCE_NET)
 #else
 #define PADEMU_ARG
 #endif
@@ -608,7 +613,10 @@ static unsigned int sendIrxKernelRAM(const char *startup, const char *mode_str, 
 
 #ifdef PADEMU
     if (gEnablePadEmu) {
-        if (gPadEmuSettings & 0xFF) {
+        if ((gPadEmuSettings & 0xFF) == PADEMU_SOURCE_NET) {
+            irxptr_tab[modcount].info = size_net_pademu_irx | SET_OPL_MOD_ID(OPL_MODULE_ID_PADEMU);
+            irxptr_tab[modcount++].ptr = (void *)&net_pademu_irx;
+        } else if (gPadEmuSettings & 0xFF) {
             irxptr_tab[modcount].info = size_bt_pademu_irx | SET_OPL_MOD_ID(OPL_MODULE_ID_PADEMU);
             irxptr_tab[modcount++].ptr = (void *)&bt_pademu_irx;
         } else {
@@ -1019,7 +1027,9 @@ void sysLaunchLoaderElf(const char *filename, const char *mode_str, int size_cdv
     }
 
 #ifdef PADEMU
-    config->EnablePadEmuOp = gEnablePadEmu;
+    /* 2 tells ee_core the source is the network: no USB driver, and the
+       network modules even without a watch list. */
+    config->EnablePadEmuOp = (gEnablePadEmu && (gPadEmuSettings & 0xFF) == PADEMU_SOURCE_NET) ? 2 : gEnablePadEmu;
     config->PadEmuSettings = (unsigned int)(gPadEmuSettings >> 8);
     config->PadMacroSettings = (unsigned int)(gPadMacroSettings);
 #endif

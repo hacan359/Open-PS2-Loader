@@ -53,6 +53,7 @@
 #include <tamtypes.h>
 #include <loadcore.h>
 #include <thbase.h>
+#include <intrman.h>
 #include <sifman.h>
 #include <smapregs.h>
 #include "smap_tx.h"
@@ -82,7 +83,12 @@ static u8 ra_dst_mac[6];
 #define RA_SRC_PORT 18195 /* our port: discovery socket and telemetry source */
 
 /* Hold-off after start so the game can finish loading. */
-#define RA_QUIET_US (30 * 1000 * 1000)
+#define RA_QUIET_US      (30 * 1000 * 1000)
+/* Frames waiting in the receive ring during the hold-off before this
+   module reads the ring itself. */
+#define RA_QUIET_BACKLOG 4
+/* Sleep between two looks at whether a gamepad is wanted. */
+#define RA_QUIET_STEP_US (250 * 1000)
 
 /* The EE lands a snapshot every frame, 16.7 ms. Polling four times a
    frame and sending only a new seq catches each one; sleeping a whole
@@ -824,6 +830,101 @@ static int ra_discover(void)
     }
 }
 
+/* ---- Network gamepad ---------------------------------------------------
+   The last "RAJ1" state from the PC, kept as the DualShock 2 report the
+   pad emulator hands to the game: buttons active-low, sticks RX RY LX
+   LY, twelve pressures. net_pademu reads it through export 5. */
+#define RA_PAD_LEN         18
+#define RA_PAD_HOLD_TICKS  750 /* 3 s without a state: the PC's pad is gone */
+#define RA_PAD_FRESH_TICKS 125 /* 500 ms without a state releases every button */
+
+static u8 ra_pad[RA_PAD_LEN];
+static volatile int ra_pad_ttl = 0; /* counts down from RA_PAD_HOLD_TICKS */
+static u32 ra_pad_seq = 0;
+
+/* Set by the pad emulator's first read. Until then no gamepad state is
+   taken and the hold-off reads nothing. */
+static volatile int ra_pad_wanted = 0;
+
+/* Set when the loader gave no snapshot buffer: the game has no watch
+   list and this module only serves the gamepad. */
+static int ra_pad_only = 0;
+
+/* Pressure bytes 6..17 in report order, each with its button bit. */
+static const u16 ra_pad_pressure_bit[12] = {
+    0x0020, 0x0080, 0x0010, 0x0040, /* right, left, up, down */
+    0x1000, 0x2000, 0x4000, 0x8000, /* triangle, circle, cross, square */
+    0x0400, 0x0800, 0x0100, 0x0200, /* L1, R1, L2, R2 */
+};
+
+/* "RAJ1 <seq:8> <buttons:4> <lx:2><ly:2><rx:2><ry:2>", hex. Buttons
+   arrive in libpad order with a set bit for a pressed button. The two
+   copies of each datagram (unicast and broadcast) share a seq; the
+   second is dropped. */
+static void ra_pad_take(const char *rx, int got)
+{
+    u8 rep[RA_PAD_LEN];
+    u32 seq, b;
+    int i, state;
+
+    if (got < 27 || !ra_pad_wanted)
+        return;
+
+    seq = ra_hex_at(rx, 5, 8);
+    if (seq == ra_pad_seq && ra_pad_ttl > 0) {
+        ra_pad_ttl = RA_PAD_HOLD_TICKS;
+        return;
+    }
+
+    b = ra_hex_at(rx, 14, 4);
+    rep[0] = (u8)(~b & 0xFF);
+    rep[1] = (u8)((~b >> 8) & 0xFF);
+    rep[2] = (u8)ra_hex_at(rx, 23, 2); /* RX */
+    rep[3] = (u8)ra_hex_at(rx, 25, 2); /* RY */
+    rep[4] = (u8)ra_hex_at(rx, 19, 2); /* LX */
+    rep[5] = (u8)ra_hex_at(rx, 21, 2); /* LY */
+    for (i = 0; i < 12; i++)
+        rep[6 + i] = (b & ra_pad_pressure_bit[i]) ? 0xFF : 0x00;
+
+    CpuSuspendIntr(&state);
+    for (i = 0; i < RA_PAD_LEN; i++)
+        ra_pad[i] = rep[i];
+    ra_pad_seq = seq;
+    ra_pad_ttl = RA_PAD_HOLD_TICKS;
+    CpuResumeIntr(state);
+}
+
+/* Export 5: copies the gamepad state into dst. A neutral pad once the PC
+   has been quiet for RA_PAD_FRESH_TICKS. Returns 2 while the state is
+   fresh, 1 while the PC's pad is quiet but still counted as plugged in,
+   0 when there is none. */
+int ra_pad_read(u8 *dst, int size)
+{
+    int state, fresh, held, i;
+
+    if (size > RA_PAD_LEN)
+        size = RA_PAD_LEN;
+
+    ra_pad_wanted = 1;
+
+    CpuSuspendIntr(&state);
+    held = ra_pad_ttl > 0;
+    fresh = ra_pad_ttl > RA_PAD_HOLD_TICKS - RA_PAD_FRESH_TICKS;
+    for (i = 0; i < size; i++) {
+        if (fresh)
+            dst[i] = ra_pad[i];
+        else if (i < 2)
+            dst[i] = 0xFF;
+        else if (i < 6)
+            dst[i] = 0x80;
+        else
+            dst[i] = 0x00;
+    }
+    CpuResumeIntr(state);
+
+    return fresh ? 2 : held;
+}
+
 /* ---- Messages from the PC ---------------------------------------------- */
 
 /* Decimal digits at s, stopping at the first non-digit. */
@@ -851,6 +952,12 @@ static void ra_handle_pc(char *rx, int got)
 
     if (rx[0] != 'R' || rx[1] != 'A' || rx[3] != '1' || rx[4] != ' ')
         return;
+
+    if (rx[2] == 'J') {
+        /* "RAJ1": stores the gamepad state; no ack. */
+        ra_pad_take(rx, got);
+        return;
+    }
 
     if (rx[2] == 'R') {
         /* "RAR1": leave the game for the loader. The second copy of the
@@ -1085,6 +1192,31 @@ static int ra_start_thread(void (*entry)(void *), int priority)
 
 /* ---- Thread and module entry ------------------------------------------- */
 
+/* The hold-off after start: nothing is sent. Once the pad emulator has
+   asked for the gamepad, the PC's messages are read: the stack's socket
+   every tick, the ring by hand when frames pile up in it. */
+static void ra_quiet(void)
+{
+    USE_SMAP_REGS;
+    u32 waited;
+
+    for (waited = ra_disc_us; waited < RA_QUIET_US; waited += RA_POLL_US) {
+        if (!ra_pad_wanted) {
+            DelayThread(RA_QUIET_STEP_US);
+            waited += RA_QUIET_STEP_US - RA_POLL_US;
+            continue;
+        }
+        if (ra_rx_in_game) {
+            if (SMAP_REG8(SMAP_R_RXFIFO_FRAME_CNT) >= RA_QUIET_BACKLOG)
+                ra_drain_rx();
+            ra_poll_pc();
+        }
+        if (ra_pad_ttl > 0)
+            ra_pad_ttl--;
+        DelayThread(RA_POLL_US);
+    }
+}
+
 static void ra_thread(void *arg)
 {
     u32 iter = 0;
@@ -1096,12 +1228,11 @@ static void ra_thread(void *arg)
         return; /* no socket: the stack is not up, stay silent */
 
     ra_frame_init();
-
-    if (ra_disc_us < RA_QUIET_US)
-        DelayThread(RA_QUIET_US - ra_disc_us);
+    ra_quiet();
 
     for (;;) {
-        int pending = ra_snap_pending();
+        /* Without a watch list nothing is sent but the heartbeat. */
+        int pending = ra_pad_only ? 0 : ra_snap_pending();
 
         if (pending > 0) {
             ra_send_one();
@@ -1109,14 +1240,19 @@ static void ra_thread(void *arg)
         } else if (pending < 0) {
             if (iter % RA_IDLE_TICKS == 0)
                 ra_send_one();
-        } else if (++idle >= RA_KEEPALIVE_TICKS) {
+        } else if (!ra_pad_only && ++idle >= RA_KEEPALIVE_TICKS) {
             ra_send_one();
             idle = 0;
         }
         if (ra_rx_in_game && iter % RA_IDLE_TICKS == 0) {
             ra_drain_rx();
             ra_poll_pc();
+        } else if (ra_rx_in_game && ra_pad_ttl > 0) {
+            /* While a gamepad is live, reads the ring every tick. */
+            ra_drain_rx();
         }
+        if (ra_pad_ttl > 0)
+            ra_pad_ttl--;
         if (iter % RA_KEEPALIVE_TICKS == 0)
             ra_identify();
         if (++iter % RA_HEARTBEAT_TICKS == 0)
@@ -1143,8 +1279,10 @@ int _start(int argc, char *argv[])
         for (len = 0; len < RA_ARG_MAX && argv[1][len] != '\0'; len++)
             ;
 
-        if (len >= RA_ARG_SNAP + 8)
+        if (len >= RA_ARG_SNAP + 8) {
             ra_snap = (volatile struct ra_snap *)ra_hex_at(argv[1], RA_ARG_SNAP, 8);
+            ra_pad_only = ra_snap == NULL;
+        }
         if (len >= RA_ARG_EVENT + 8 && argv[1][RA_ARG_EVENT - 1] == ',')
             ra_ee_event = ra_hex_at(argv[1], RA_ARG_EVENT, 8);
         if (len >= RA_ARG_RX + 1 && argv[1][RA_ARG_RX - 1] == ',')

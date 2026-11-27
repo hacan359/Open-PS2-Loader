@@ -5,6 +5,7 @@
 */
 
 #include "include/opl.h"
+#include "include/ranet.h"
 #include "include/ioman.h"
 #include "include/gui.h"
 #include "include/guigame.h"
@@ -157,6 +158,7 @@ int gEnableMX4SIO;
 int gEnableBdmHDD;
 int gAutosort;
 int gRABadgeSuffix;
+int gRANetPad;
 int gAutoRefresh;
 int gEnableNotifications;
 int gEnableArt;
@@ -974,6 +976,7 @@ static void _loadConfig()
             configGetStrCopy(configOPL, CONFIG_OPL_EXIT_PATH, gExitPath, sizeof(gExitPath));
             configGetInt(configOPL, CONFIG_OPL_AUTO_SORT, &gAutosort);
             configGetInt(configOPL, CONFIG_OPL_RA_BADGE_SUFFIX, &gRABadgeSuffix);
+            configGetInt(configOPL, CONFIG_OPL_RA_NETPAD, &gRANetPad);
             configGetInt(configOPL, CONFIG_OPL_AUTO_REFRESH, &gAutoRefresh);
             configGetInt(configOPL, CONFIG_OPL_DEFAULT_DEVICE, &gDefaultDevice);
             configGetInt(configOPL, CONFIG_OPL_ENABLE_WRITE, &gEnableWrite);
@@ -1153,6 +1156,7 @@ static void _saveConfig()
         configSetStr(configOPL, CONFIG_OPL_EXIT_PATH, gExitPath);
         configSetInt(configOPL, CONFIG_OPL_AUTO_SORT, gAutosort);
         configSetInt(configOPL, CONFIG_OPL_RA_BADGE_SUFFIX, gRABadgeSuffix);
+        configSetInt(configOPL, CONFIG_OPL_RA_NETPAD, gRANetPad);
         configSetInt(configOPL, CONFIG_OPL_AUTO_REFRESH, gAutoRefresh);
         configSetInt(configOPL, CONFIG_OPL_DEFAULT_DEVICE, gDefaultDevice);
         configSetInt(configOPL, CONFIG_OPL_ENABLE_WRITE, gEnableWrite);
@@ -1797,6 +1801,7 @@ static void setDefaults(void)
     gDefaultDevice = APP_MODE;
     gAutosort = 1;
     gRABadgeSuffix = 0;
+    gRANetPad = 0;
     gAutoRefresh = 0;
     gEnableDebug = 0;
     gPS2Logo = 0;
@@ -2139,6 +2144,7 @@ int main(int argc, char *argv[])
 
     // queue deffered init which shuts down the intro screen later
     ioPutRequest(IO_CUSTOM_SIMPLEACTION, &deferredInit);
+    raNetPadMenuStart();
 
     guiIntroLoop();
     guiMainLoop();

@@ -14,6 +14,13 @@ IOP_OBJS_DIR = obj.bt/
 IOP_OBJS += ds34bt.o
 endif
 
+ifeq ($(USE_NET),1)
+IOP_BIN = net_pademu.irx
+IOP_CFLAGS += -DNET
+IOP_OBJS_DIR = obj.net/
+IOP_OBJS += netpad.o
+endif
+
 ifeq ($(VMC),1)
 IOP_CFLAGS += -DVMC
 endif

@@ -135,6 +135,11 @@ struct UIItem diaNetConfig[] = {
     {UI_INT, NETCFG_RA_PC_IP_2, 1, 1, _STR_HINT_RA_PC_IP, 0, 0, {.intvalue = {0, 0, 0, 255}}},
     {UI_LABEL, 0, 1, 1, -1, 0, 0, {.label = {".", -1}}},
     {UI_INT, NETCFG_RA_PC_IP_3, 1, 1, _STR_HINT_RA_PC_IP, 0, 0, {.intvalue = {0, 0, 0, 255}}},
+    {UI_BREAK},
+
+    {UI_LABEL, 0, 1, 1, -1, -40, 0, {.label = {NULL, _STR_RA_NETPAD}}},
+    {UI_SPACER},
+    {UI_BOOL, NETCFG_RA_NETPAD, 1, 1, _STR_HINT_RA_NETPAD, 0, 0, {.intvalue = {1, 1}}},
 
     // buttons
     {UI_BREAK},

@@ -137,9 +137,12 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
 #endif
 
 #ifdef PADEMU
-#define PADEMU_ARG || config->EnablePadEmuOp
+#define PADEMU_ARG || config->EnablePadEmuOp == 1
+/* The pad emulator reads the gamepad from the network. */
+#define RA_NETPAD  (config->EnablePadEmuOp == 2)
 #else
 #define PADEMU_ARG
+#define RA_NETPAD 0
 #endif
     if (config->GameMode == BDM_USB_MODE PADEMU_ARG) {
         LoadOPLModule(OPL_MODULE_ID_USBD, 0, 11, "thpri=2,3");
@@ -152,7 +155,7 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
     /* An empty watch list means RetroAchievements knows nothing about
        this game, so there is nothing to read and nothing to send. Load
        none of it: the game gets the IOP it would have got without us. */
-    if (config->raWatchCount > 0) {
+    if (config->raWatchCount > 0 || RA_NETPAD) {
         /* RA disc mode: no OPL cdvdman, hence no built-in DEV9; SMAP
            needs it loaded first. */
         if (config->GameMode == DISC_MODE) {
@@ -206,10 +209,12 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
        has not started, and its address is passed as a load argument.
        RA_SNAP_TOTAL covers the header plus the values of the largest
        supported watch list. Skipped with no watch list, as above. */
-    if (config->raWatchCount > 0) {
-        void *snap = SifAllocIopHeap(RA_SNAP_TOTAL);
+    if (config->raWatchCount > 0 || RA_NETPAD) {
+        /* Without a watch list raudp gets no buffer and only serves the
+           gamepad. */
+        void *snap = config->raWatchCount > 0 ? SifAllocIopHeap(RA_SNAP_TOTAL) : NULL;
 
-        if (snap != NULL) {
+        if (snap != NULL || config->raWatchCount <= 0) {
             /* argv[1] laid out by the RA_ARG_* offsets in ra_snap.h,
                then SMAP's ipconfig strings. raudp finds the PC
                itself. */

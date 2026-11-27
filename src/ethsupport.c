@@ -161,6 +161,14 @@ static void EthStatusCheckCb(s32 alarm_id, u16 time, void *common)
     iSignalSema(*(int *)common);
 }
 
+/* Seconds to wait for a link and for an address. */
+static int ethWaitSeconds = 30;
+
+void ethSetWaitSeconds(int seconds)
+{
+    ethWaitSeconds = seconds;
+}
+
 static int WaitValidNetState(int (*checkingFunction)(void))
 {
     int SemaID, retry_cycles;
@@ -177,8 +185,7 @@ static int WaitValidNetState(int (*checkingFunction)(void))
         SetAlarm(1000 * rmGetHsync(), &EthStatusCheckCb, &SemaID);
         WaitSema(SemaID);
 
-        if (retry_cycles >= 30) // 30s = 30*1000ms
-        {
+        if (retry_cycles >= ethWaitSeconds) {
             DeleteSema(SemaID);
             return -1;
         }

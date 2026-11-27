@@ -4,6 +4,7 @@ DECLARE_EXPORT_TABLE(raudp, 1, 0)
 	DECLARE_EXPORT(_shutdown)
 	DECLARE_EXPORT(_retonly)
 	DECLARE_EXPORT(_retonly)
+	DECLARE_EXPORT(ra_pad_read)
 END_EXPORT_TABLE
 
 void _retonly(void) {}

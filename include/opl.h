@@ -138,6 +138,9 @@ extern int gAutosort;
 /* RA: 0 = "RA " before the game name, 1 = " [RA]" after it, so the
    list stays alphabetical */
 extern int gRABadgeSuffix;
+/* RA: the gamepad of the PC client presses buttons in the menu and in
+   games; experimental, off unless the user turns it on */
+extern int gRANetPad;
 extern int gAutoRefresh;
 extern int gEnableNotifications;
 extern int gEnableArt;
@@ -180,6 +183,8 @@ extern int showCfgPopup;
 #ifdef PADEMU
 extern int gEnablePadEmu;
 extern int gPadEmuSettings;
+/* Pad emulator source, the low byte of gPadEmuSettings. */
+#define PADEMU_SOURCE_NET 2
 extern int gPadMacroSource;
 extern int gPadMacroSettings;
 #endif

@@ -101,6 +101,7 @@
    not running" stays a fast failure. */
 #define RA_WAIT_ROUNDS   20
 #define RA_WAIT_PAUSE_MS 500
+#define RA_NETPAD_WAIT_S 8           /* link and address wait before a launch with the network gamepad */
 #define RA_MAX_BYTES     (24 * 1024) /* 4096 entries, 512 chains, the hash and the headers */
 
 /* Per-call non-blocking receive. The socket is also set non-blocking via
@@ -248,24 +249,12 @@ static int open_pc_socket(char *myaddr, int sz, u8 ip[4])
     return sock;
 }
 
-/* A telemetry launch needs the adapter powered and addressed before the
-   game takes over. The in-game DEV9 driver inside cdvdman does not power
-   it up; it expects the menu to have done that. From a share the menu
-   network is always up, but a launch straight from a stored watch list --
-   no image check, no link test this boot -- leaves the adapter off, and
-   not one packet ever reaches the PC. An image check brought the network
-   up as a side effect; this does it on purpose.
-
-   Without a usable network the list is dropped and the game runs
-   untracked: there is nobody to stream to, and the loader then reserves
-   no block behind the modules. */
-void raLaunchNetworkUp(void)
+/* Brings the network up if it is not and says whether it has a link
+   and an address. */
+static int ra_network_usable(void)
 {
     u8 ip[4], mask[4], gw[4];
     int sock, ok;
-
-    if (GetWatchCount() <= 0)
-        return;
 
     sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (sock >= 0) {
@@ -285,12 +274,44 @@ void raLaunchNetworkUp(void)
              (ip[0] | ip[1] | ip[2] | ip[3]) != 0 &&
              (!ps2_ip_use_dhcp || ethGetDHCPStatus() > 0);
 
-    if (!ok) {
+    return ok;
+}
+
+/* A telemetry launch needs the adapter powered and addressed before the
+   game takes over. The in-game DEV9 driver inside cdvdman does not power
+   it up; it expects the menu to have done that. From a share the menu
+   network is always up, but a launch straight from a stored watch list --
+   no image check, no link test this boot -- leaves the adapter off, and
+   not one packet ever reaches the PC. An image check brought the network
+   up as a side effect; this does it on purpose.
+
+   Without a usable network the list is dropped and the game runs
+   untracked: there is nobody to stream to, and the loader then reserves
+   no block behind the modules. */
+void raLaunchNetworkUp(void)
+{
+    if (GetWatchCount() <= 0)
+        return;
+
+    if (!ra_network_usable()) {
         LOG("RA: no usable network, launching without telemetry\n");
         raLaunchNote("wl-no-network", 0, 0);
         ClearWatchList();
         guiWarning("No network: launching without RetroAchievements", 6);
     }
+}
+
+/* The network gamepad's check before a launch: the same test with a
+   short wait, so a console without a cable is held up for seconds. */
+int raLaunchNetPadUsable(void)
+{
+    int ok;
+
+    ethSetWaitSeconds(RA_NETPAD_WAIT_S);
+    ok = ra_network_usable();
+    ethSetWaitSeconds(30);
+
+    return ok;
 }
 
 u32 raNetPCAddr(void)
@@ -318,6 +339,214 @@ static int pc_targets(struct sockaddr_in to[2])
     to[n].sin_port = htons(RA_PORT);
     to[n].sin_addr.s_addr = htonl(INADDR_BROADCAST);
     return n + 1;
+}
+
+/* ---- Network gamepad in the menu ---------------------------------------
+   A thread listens on the port the in-game module uses, so the PC keeps
+   one address for the console, and tells the PC every two seconds that
+   the console is there. The last "RAJ1" state is added to the menu's
+   buttons. */
+#define RA_PAD_PORT        18195
+#define RA_PAD_POLL_MS     16
+#define RA_PAD_HELLO_MS    2000
+#define RA_PAD_RETRY_MS    1000
+#define RA_PAD_FRESH_MS    500
+#define RA_PAD_MENU_WAIT_S 5
+#define RA_PAD_STACK       0x4000
+
+static char g_pad_rx[256] __attribute__((aligned(64)));
+static u8 g_pad_stack[RA_PAD_STACK] __attribute__((aligned(16)));
+static int g_pad_thread = -1;
+static volatile int g_pad_stop = 0;
+static volatile int g_pad_net_tried = 0;
+static volatile int g_pad_closed = 1;
+static volatile u32 g_pad_buttons = 0;
+static volatile u32 g_pad_seen = 0;
+static u32 g_pad_seq = 0;
+
+extern void *_gp;
+
+static u32 pad_ms(void)
+{
+    return (u32)(clock() / (CLOCKS_PER_SEC / 1000));
+}
+
+static u32 pad_hex(const char *s, int len)
+{
+    u32 v = 0;
+    int i;
+
+    for (i = 0; i < len; i++) {
+        char c = s[i];
+
+        v <<= 4;
+        if (c >= '0' && c <= '9')
+            v |= (u32)(c - '0');
+        else if (c >= 'A' && c <= 'F')
+            v |= (u32)(c - 'A' + 10);
+        else if (c >= 'a' && c <= 'f')
+            v |= (u32)(c - 'a' + 10);
+    }
+
+    return v;
+}
+
+/* Opens the listening socket; -1 while the network is not up. */
+static int pad_menu_open(void)
+{
+    struct sockaddr_in me;
+    int sock, on = 1;
+
+    sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sock < 0)
+        return -1;
+
+    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
+
+    memset(&me, 0, sizeof(me));
+    me.sin_family = AF_INET;
+    me.sin_port = htons(RA_PAD_PORT);
+    me.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(sock, (struct sockaddr *)&me, sizeof(me)) < 0) {
+        disconnect(sock);
+        return -1;
+    }
+
+    return sock;
+}
+
+/* "RAJ1 <seq:8> <buttons:4> <lx:2><ly:2><rx:2><ry:2>": keeps the buttons,
+   with the left stick as a direction. */
+static void pad_menu_take(const char *rx, int got)
+{
+    u32 seq, b, lx, ly;
+
+    if (got < 27 || strncmp(rx, "RAJ1 ", 5) != 0)
+        return;
+
+    seq = pad_hex(rx + 5, 8);
+    g_pad_seen = pad_ms();
+    if (seq == g_pad_seq)
+        return;
+    g_pad_seq = seq;
+
+    b = pad_hex(rx + 14, 4);
+    lx = pad_hex(rx + 19, 2);
+    ly = pad_hex(rx + 21, 2);
+    if (lx < 0x40)
+        b |= 0x0080;
+    else if (lx > 0xC0)
+        b |= 0x0020;
+    if (ly < 0x40)
+        b |= 0x0010;
+    else if (ly > 0xC0)
+        b |= 0x0040;
+
+    g_pad_buttons = b;
+}
+
+static void pad_menu_thread(void *arg)
+{
+    struct sockaddr_in to[2], from;
+    const char hello[] = "RAM1 0";
+    u32 last_hello = 0;
+    int sock = -1, i, n, nto, fromlen;
+
+    (void)arg;
+
+    while (!g_pad_stop) {
+        if (sock < 0) {
+            if (g_pad_net_tried)
+                sock = pad_menu_open();
+            if (sock < 0) {
+                DelayThread(RA_PAD_RETRY_MS * 1000);
+                continue;
+            }
+            g_pad_closed = 0;
+        }
+
+        for (i = 0; i < 4; i++) {
+            fromlen = sizeof(from);
+            n = recvfrom(sock, g_pad_rx, sizeof(g_pad_rx) - 1, RA_MSG_DONTWAIT, (struct sockaddr *)&from, &fromlen);
+            if (n <= 0)
+                break;
+            g_pad_rx[n] = '\0';
+            pad_menu_take(g_pad_rx, n);
+        }
+
+        if (pad_ms() - last_hello >= RA_PAD_HELLO_MS) {
+            last_hello = pad_ms();
+            nto = pc_targets(to);
+            for (i = 0; i < nto; i++)
+                sendto(sock, hello, sizeof(hello) - 1, 0, (struct sockaddr *)&to[i], sizeof(to[i]));
+        }
+
+        DelayThread(RA_PAD_POLL_MS * 1000);
+    }
+
+    if (sock >= 0)
+        disconnect(sock);
+    g_pad_buttons = 0;
+    g_pad_closed = 1;
+    ExitDeleteThread();
+}
+
+/* Runs on the I/O thread: brings the network up for the menu's gamepad
+   with a short wait, so a console without a cable is held up for seconds. */
+static void pad_menu_up(void)
+{
+    if (!g_pad_stop) {
+        ethSetWaitSeconds(RA_PAD_MENU_WAIT_S);
+        ra_network_usable();
+        ethSetWaitSeconds(30);
+    }
+    g_pad_net_tried = 1;
+}
+
+void raNetPadMenuStart(void)
+{
+    ee_thread_t th;
+
+    if (g_pad_thread >= 0 || !gRANetPad)
+        return;
+
+    memset(&th, 0, sizeof(th));
+    th.func = &pad_menu_thread;
+    th.stack = g_pad_stack;
+    th.stack_size = sizeof(g_pad_stack);
+    th.gp_reg = &_gp;
+    th.initial_priority = 40;
+
+    g_pad_thread = CreateThread(&th);
+    if (g_pad_thread < 0)
+        return;
+    StartThread(g_pad_thread, NULL);
+
+    ioPutRequest(IO_CUSTOM_SIMPLEACTION, &pad_menu_up);
+}
+
+/* Ends the listener before a game starts and waits for its socket to
+   close. */
+void raNetPadMenuStop(void)
+{
+    int i;
+
+    if (g_pad_thread < 0)
+        return;
+
+    g_pad_stop = 1;
+    for (i = 0; i < 100 && !g_pad_closed; i++)
+        DelayThread(10 * 1000);
+}
+
+/* The PC's buttons in libpad order, a set bit for a pressed one; 0 once
+   the PC has been quiet for half a second. */
+u32 raNetPadMenuButtons(void)
+{
+    if (!gRANetPad || g_pad_buttons == 0 || pad_ms() - g_pad_seen > RA_PAD_FRESH_MS)
+        return 0;
+
+    return g_pad_buttons;
 }
 
 int raAskPC(const char *hash, const char *serial, const char *savepath,
