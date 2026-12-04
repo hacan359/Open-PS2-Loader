@@ -212,6 +212,7 @@ static struct ra_field ra_fields[] = {
     {"np", 1, 0},
     {"rc", 7, 0},
     {"fc", 7, 0},
+    {"w", 4, 0},
     {"id", 15, 0},
 };
 
@@ -236,6 +237,7 @@ enum ra_field_id {
     RA_F_NP,
     RA_F_RC, /* EE ticks spent reading this snapshot */
     RA_F_FC, /* EE ticks per frame, to read rc as a share of the frame */
+    RA_F_W,  /* memory patches: 0 for no list, else writes made plus one */
     RA_F_ID,
 };
 
@@ -655,6 +657,7 @@ static void ra_send_one(void)
                 ra_fmt(&ra_payload[RA_OFF(RA_F_N)], ra_snap->count, 4);
                 ra_fmt(&ra_payload[RA_OFF(RA_F_RC)], ra_snap->read_cycles > 9999999 ? 9999999 : ra_snap->read_cycles, 7);
                 ra_fmt(&ra_payload[RA_OFF(RA_F_FC)], ra_snap->frame_cycles > 9999999 ? 9999999 : ra_snap->frame_cycles, 7);
+                ra_fmt(&ra_payload[RA_OFF(RA_F_W)], ra_snap->pad[0] > 9999 ? 9999 : ra_snap->pad[0], 4);
 
                 ra_id_put((const char *)ra_snap->game_id);
             }

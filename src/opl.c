@@ -36,6 +36,7 @@
 #include "include/sound.h"
 #include "include/xparam.h"
 #include "include/rabadge.h" /* RA: "tracked game" badge in the list */
+#include "include/rapatch.h" /* RA: the patch list, opened from the frame hook */
 
 // FIXME: We should not need this function.
 //        Use newlib's 'stat' to get GMT time.
@@ -755,6 +756,8 @@ void menuDeferredUpdate(void *data)
 static void menuUpdateHook()
 {
     int i;
+
+    raPatchesPoll();
 
     // if timer exceeds some threshold, schedule updates of the available input sources
     frameCounter++;

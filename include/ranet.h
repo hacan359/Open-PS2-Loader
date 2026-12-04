@@ -11,9 +11,24 @@
    achievement counts as the PC reported them, e.g. info "Game Title"
    and info2 "76 achievements: 3 unlocked, 10 unsupported".
    Older PC clients report only the total, so info2 is then just
-   "76 achievements". */
-int raAskPC(const char *hash, const char *serial, const char *savepath,
+   "76 achievements".
+   crc is the checksum of the executable and kinds a bit per kind of
+   patch the list should carry; 0 asks for none. */
+int raAskPC(const char *hash, const char *serial, unsigned int crc, unsigned int kinds, const char *savepath,
             char *info, int infosz, char *info2, int info2sz);
+
+/* One kind of patch the PC has for a game. */
+struct ra_patch_kind
+{
+    int bit;       /* its number, 0..15 */
+    int entries;   /* how many writes it makes */
+    char name[32]; /* for the screen */
+};
+
+/* Asks the PC which kinds of patch it has for an executable. Returns
+   how many were stored in out, 0 when there are none, a negative value
+   when the PC did not answer or the reply is malformed. */
+int raAskPatchKinds(const char *serial, unsigned int crc, struct ra_patch_kind *out, int max);
 
 /* Brings the menu network up for a launch that carries a watch list: the
    in-game driver expects the adapter to be powered already. With no

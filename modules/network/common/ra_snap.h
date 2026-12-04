@@ -52,6 +52,7 @@ struct ra_snap
        of the frame without knowing the clock. */
     unsigned int read_cycles;
     unsigned int frame_cycles;
+    /* pad[0]: memory patches, 0 for no list, else writes made plus one. */
     unsigned int pad[2];
     /* followed by bytes bytes of values, then the trailer word */
 };

@@ -16,12 +16,16 @@ anywhere, and the loader still behaves like the OPL you know.
 
 ## What the fork adds
 
-- **Two items in a game's menu.** `RA: check game support` hashes the
+- **Three items in a game's menu.** `RA: check game support` hashes the
   image and reports what RetroAchievements knows about it. `RA: test PC
   connection` says whether the PC answered, from where and how fast.
+  `Game patches` lists the patches the PC client has for the game.
 - **Telemetry while you play.** The in-game core reads the addresses the
   achievement set needs and streams a snapshot every frame. It writes
-  nothing into the game or the image.
+  nothing into the image, and nothing into the game unless you turned
+  a patch on.
+- **Game patches, experimental**: widescreen 16:9, 60 FPS, no blur and
+  the like, picked per game. All are off by default.
 - **A gold flash on the TV** when an achievement unlocks, sent back by
   the PC over the same link.
 - **The disc in the tray as a source**, checked and launched from OPL's

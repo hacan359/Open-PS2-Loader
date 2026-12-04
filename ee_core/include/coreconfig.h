@@ -58,6 +58,10 @@ struct EECoreConfig_t
        the same block, with two scratch words per node behind them. */
     void *raNodeList;
     int raNodeCount;
+    /* Memory patches, (w, value) pairs in the same block: writes
+       repeated into the game's memory every frame. */
+    u32 *raPatchList;
+    int raPatchCount;
     /* The snapshot buffer, 64-byte aligned, in the same block. */
     void *raSnapBuf;
     /* The image hash of the list, 32 hex digits; empty when the list

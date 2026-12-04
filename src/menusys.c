@@ -54,8 +54,9 @@ enum GAME_MENU_IDs {
     GAME_REMOVE_CHANGES,
     GAME_RENAME_GAME,
     GAME_DELETE_GAME,
-    GAME_RA_CHECK, /* RetroAchievements: hash the image and ask the PC whether it is supported */
-    GAME_RA_TEST,  /* RetroAchievements: check that the PC client is reachable */
+    GAME_RA_CHECK,   /* RetroAchievements: hash the image and ask the PC whether it is supported */
+    GAME_RA_TEST,    /* RetroAchievements: check that the PC client is reachable */
+    GAME_RA_PATCHES, /* RetroAchievements: pick the patches the PC client has for this game */
 };
 
 // global menu variables
@@ -250,6 +251,7 @@ void menuInitGameMenu(void)
 
     // initialize the menu
     submenuAppendItem(&gameMenu, -1, "RA: check game support", GAME_RA_CHECK, -1);
+    submenuAppendItem(&gameMenu, -1, "Game patches", GAME_RA_PATCHES, -1);
     submenuAppendItem(&gameMenu, -1, "RA: test PC connection", GAME_RA_TEST, -1);
     submenuAppendItem(&gameMenu, -1, NULL, GAME_COMPAT_SETTINGS, _STR_COMPAT_SETTINGS);
     submenuAppendItem(&gameMenu, -1, NULL, GAME_GSM_SETTINGS, _STR_GSCONFIG);
@@ -1148,7 +1150,7 @@ void menuHandleInputGameMenu()
 
         sfxPlay(SFX_CONFIRM);
 
-        if (menuID == GAME_RA_CHECK) {
+        if (menuID == GAME_RA_CHECK || menuID == GAME_RA_PATCHES) {
             /* RA: hash the selected image, on demand. Hashing every
                image during the scan would hold the console on the
                splash screen: the scan runs before the menu appears and
@@ -1161,8 +1163,10 @@ void menuHandleInputGameMenu()
                 char *prefix = support->itemGetPrefix(support);
 
                 if (g != NULL && prefix != NULL) {
-                    if (sbHashGameDeferred(prefix, g->name, g->extension, g->startup, g->format))
-                        guiShowRANotice("Checking the image, this takes a few seconds...", NULL);
+                    if (sbHashGameDeferred(prefix, g->name, g->extension, g->startup, g->format, menuID == GAME_RA_PATCHES))
+                        guiShowRANotice(menuID == GAME_RA_PATCHES ? "Asking the PC client for patches..." :
+                                                                    "Checking the image, this takes a few seconds...",
+                                        NULL);
                     else
                         guiShowRANotice("An image check is already running", NULL);
                 }

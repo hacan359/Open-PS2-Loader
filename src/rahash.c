@@ -42,6 +42,38 @@
 
 static char g_chunk[RA_HASH_CHUNK] __attribute__((aligned(64)));
 
+/* XOR of the executable's 32-bit words, gathered while it is hashed.
+   Chunks can end off a word boundary, so up to three bytes carry over;
+   a tail shorter than a word is left out. */
+static unsigned int g_crc = 0;
+static unsigned char g_crc_carry[4];
+static int g_crc_have = 0;
+
+static void crc_start(void)
+{
+    g_crc = 0;
+    g_crc_have = 0;
+}
+
+static void crc_add(const unsigned char *p, int len)
+{
+    int i;
+
+    for (i = 0; i < len; i++) {
+        g_crc_carry[g_crc_have++] = p[i];
+        if (g_crc_have == 4) {
+            g_crc ^= (unsigned int)g_crc_carry[0] | ((unsigned int)g_crc_carry[1] << 8) |
+                     ((unsigned int)g_crc_carry[2] << 16) | ((unsigned int)g_crc_carry[3] << 24);
+            g_crc_have = 0;
+        }
+    }
+}
+
+unsigned int raHashLastCrc(void)
+{
+    return g_crc;
+}
+
 /* Crumbs: where to report each step. Set by the caller. A hang on USB
    is silent, and the return code alone cannot tell mounting from
    reading. */
@@ -377,6 +409,7 @@ static int hash_boot_exec(const struct ra_src *src, const char *startup, char *o
 
     off = (long long)elf_lba * ISO_SECTOR;
     left = elf_size;
+    crc_start();
     step("4-reading-elf-directly");
 
     while (left > 0) {
@@ -389,6 +422,7 @@ static int hash_boot_exec(const struct ra_src *src, const char *startup, char *o
         }
 
         md5_append(&md5, (const md5_byte_t *)g_chunk, got);
+        crc_add((const unsigned char *)g_chunk, got);
         off += got;
         left -= (unsigned int)got;
     }
@@ -441,6 +475,7 @@ static int hash_stream(int fd, const char *startup, char *out33)
 
     md5_init(&md5);
     md5_append(&md5, (const md5_byte_t *)startup, (int)strlen(startup));
+    crc_start();
 
     for (;;) {
         int got = read(fd, g_chunk, RA_HASH_CHUNK);
@@ -452,6 +487,7 @@ static int hash_stream(int fd, const char *startup, char *out33)
             break;
 
         md5_append(&md5, (const md5_byte_t *)g_chunk, got);
+        crc_add((const unsigned char *)g_chunk, got);
         total += (unsigned int)got;
 
         if (total > RA_HASH_MAX_EXEC)
@@ -775,6 +811,7 @@ static int hash_psx(const struct ra_src *src, char *boot, int boot_max, char *ou
 
     md5_init(&md5);
     md5_append(&md5, (const md5_byte_t *)boot, (int)strlen(boot));
+    crc_start();
 
     left = size;
     while (left > 0) {

@@ -63,6 +63,14 @@ static int ra_watch_bytes = 0;
 static int ra_node_at = 0; /* first node word in ra_watch */
 static int ra_node_count = 0;
 
+/* Memory patches: (w, value) pairs the loader left in module storage,
+   behind the chains. Each frame the list is walked once; a write
+   happens only where memory holds something else. */
+static u32 *ra_patch = NULL;
+static int ra_patch_count = 0;
+static int ra_patch_first_done = 0;
+static u32 ra_patch_writes = 0;
+
 /* Send a snapshot every ra_snap_every frames: 1 while it fits three
    packets, 2 up to six, 3 up to nine. The wire carries at most three
    parts a frame either way (RA_SNAP_PARTS_PER_FRAME). */
@@ -178,6 +186,14 @@ void RA_SetupWatchList(void)
 
     ra_setup_nodes(config);
 
+    ra_patch_count = 0;
+    ra_patch_first_done = 0;
+    ra_patch_writes = 0;
+    if (config->raPatchList != NULL && config->raPatchCount > 0 && config->raPatchCount <= RA_PATCH_MAX) {
+        ra_patch = config->raPatchList;
+        ra_patch_count = config->raPatchCount;
+    }
+
     parts = (ra_snap_bytes + RA_SNAP_CHUNK_BYTES - 1) / RA_SNAP_CHUNK_BYTES;
     ra_snap_every = (unsigned int)((parts + RA_SNAP_PARTS_PER_FRAME - 1) / RA_SNAP_PARTS_PER_FRAME);
     if (ra_snap_every == 0)
@@ -217,6 +233,8 @@ static void ra_snap_send(void)
     /* The client matches count against its own list and reads bytes to
        tell whether this console resolves chains. */
     s->bytes = (unsigned int)ra_snap_bytes;
+    /* Zero: no patch list. Otherwise one more than the writes made. */
+    s->pad[0] = ra_patch_count > 0 ? ra_patch_writes + 1 : 0;
 
     for (i = 0; i < (int)sizeof(s->game_id); i++)
         s->game_id[i] = config->GameID[i];
@@ -358,6 +376,111 @@ static void ra_snap_send(void)
 }
 
 
+static u32 ra_patch_read(u32 addr, int size)
+{
+    const volatile u8 *p = (const volatile u8 *)UNCACHED_SEG(addr);
+    u32 v = 0;
+    int i;
+
+    for (i = 0; i < size; i++)
+        v |= (u32)p[i] << (i * 8);
+
+    return v;
+}
+
+/* Stores the low bytes of a value straight into RAM. */
+static void ra_patch_write(u32 addr, u32 value, int size)
+{
+    volatile u8 *p = (volatile u8 *)UNCACHED_SEG(addr);
+    int i;
+
+    for (i = 0; i < size; i++)
+        p[i] = (u8)(value >> (i * 8));
+}
+
+static int ra_patch_holds(u32 kind, u32 mem, u32 val)
+{
+    switch (kind) {
+        case RA_PATCH_EQ:
+            return mem == val;
+        case RA_PATCH_NE:
+            return mem != val;
+        case RA_PATCH_LT:
+            return mem < val;
+        case RA_PATCH_GT:
+            return mem > val;
+        case RA_PATCH_NAND:
+            return (mem & val) == 0;
+        default:
+            return (mem & val) != 0;
+    }
+}
+
+/* Walks the list once. Returns how many entries differ from memory;
+   with write set, stores them. */
+static int ra_patch_walk(int write)
+{
+    u32 skip = 0;
+    int i, differ = 0;
+
+    for (i = 0; i < ra_patch_count; i++) {
+        u32 w = ra_patch[i * 2];
+        u32 value = ra_patch[i * 2 + 1];
+        u32 op = RA_PATCH_OP(w);
+        u32 addr = RA_PATCH_ADDR(w);
+        int size;
+
+        if ((w & RA_PATCH_EXT) && skip > 0) {
+            skip--;
+            continue;
+        }
+
+        if (op == RA_PATCH_COND) {
+            int wide = RA_PATCH_COND_8BIT(value) ? 1 : 2;
+            u32 val = RA_PATCH_COND_VAL(value) & (wide == 1 ? 0xFF : 0xFFFF);
+
+            if (!ra_patch_holds(RA_PATCH_COND_KIND(value), ra_patch_read(addr, wide), val)) {
+                skip = RA_PATCH_COND_SKIP(value);
+                if (skip == 0)
+                    skip = 1;
+            }
+            continue;
+        }
+
+        if ((w & RA_PATCH_ONCE) && ra_patch_first_done)
+            continue;
+
+        size = op == RA_PATCH_W32 ? 4 : op == RA_PATCH_W8 ? 1 :
+                                                            2;
+        if (size < 4)
+            value &= size == 1 ? 0xFF : 0xFFFF;
+
+        if (ra_patch_read(addr, size) != value) {
+            differ++;
+            if (write) {
+                ra_patch_write(addr, value, size);
+                ra_patch_writes++;
+            }
+        }
+    }
+
+    return differ;
+}
+
+/* One pass per frame. Nothing is touched while memory already holds
+   the patch. Otherwise the data cache is flushed, the entries are
+   stored in RAM, and the instruction cache is flushed. */
+static void ra_patch_apply(void)
+{
+    if (ra_patch_walk(0) > 0) {
+        iFlushCache(WRITEBACK_DCACHE);
+        ra_patch_walk(1);
+        iFlushCache(INVALIDATE_ICACHE);
+    }
+
+    ra_patch_first_done = 1;
+}
+
 void RA_OnVblank(void)
 {
     u32 now = ra_ticks();
@@ -369,6 +492,9 @@ void RA_OnVblank(void)
     /* The unlock notice has its own schedule and does not wait for the
        watch list, so it runs before the start delay returns. */
     RA_OverlayOnVblank(ra_frames);
+
+    if (ra_patch_count > 0)
+        ra_patch_apply();
 
     if (ra_frames <= RA_START_DELAY)
         return;

@@ -38,6 +38,7 @@
 #include "include/rahash.h"
 #include "include/rawatch.h"
 #include "include/ranet.h"
+#include "include/rapatch.h"
 
 #include <delaythread.h>
 #include "include/gui.h"
@@ -172,7 +173,7 @@ static void discCheckWorker(void)
     LOG("RA: disc hash %s = %s\n", startup, hash);
 
     raHashStep("6-asking-pc");
-    q = raAskPC(hash, startup, DISC_WL_PATH, info, sizeof(info), info2, sizeof(info2));
+    q = raAskPC(hash, startup, raHashLastCrc(), raPatchesStored(DISC_WL_PATH, startup), DISC_WL_PATH, info, sizeof(info), info2, sizeof(info2));
     raShowAskResult(q, "disc", info, info2, hash);
 
 done:

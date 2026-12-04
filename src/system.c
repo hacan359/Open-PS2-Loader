@@ -995,6 +995,8 @@ void sysLaunchLoaderElf(const char *filename, const char *mode_str, int size_cdv
     config->raSnapBytes = GetWatchBytes();
     config->raNodeList = GetWatchBlockNodes();
     config->raNodeCount = GetNodeCount();
+    config->raPatchList = GetWatchBlockPatches();
+    config->raPatchCount = config->raPatchList != NULL ? GetPatchCount() : 0;
     config->raSnapBuf = GetWatchBlockSnap();
     snprintf(config->raHash, sizeof(config->raHash), "%s", GetWatchHash());
     config->raPcIp = raNetPCAddr();

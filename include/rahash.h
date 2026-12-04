@@ -12,6 +12,11 @@ void raHashSetStepLog(ra_step_fn fn);
    digits plus the terminator. Returns 0 on success. */
 int raHashIsoDirect(const char *isopath, const char *startup, char *out33);
 
+/* The checksum of the PS2 executable the last hash read: all its
+   32-bit words XORed. Zero when the last hash was not of a PS2
+   executable. */
+unsigned int raHashLastCrc(void);
+
 /* RA: the same hash, taken off the disc in the tray instead of an
    image file. Only valid from the menu, where the IOP still runs the
    console's own CDVDMAN and cdrom0: is the real drive. */

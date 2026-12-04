@@ -15,7 +15,7 @@
   goes there directly.
 
   Protocol, plain text:
-    console -> "RAQ1 <hash32> <serial> <own-ip> <own-port>"
+    console -> "RAQ1 <hash32> <serial> <own-ip> <own-port> <elf-crc>"
     PC      -> "RAA1 OK <bytes> <chunks> [<achievements> <title>]",
                "RAA1 WAIT" or "RAA1 NO"
     console -> "RAG1 <hash32> <chunk-index> <own-ip> <own-port>"
@@ -68,6 +68,7 @@
 #include "include/util.h"
 #include "include/ioman.h"
 #include "include/ranet.h"
+#include "include/rahash.h"
 #include "include/supportbase.h" /* raHashStep: crumbs to the hash log */
 #include "include/ethsupport.h"  /* ethGetNetConfig: own IP for the request */
 #include "include/rawatch.h"     /* SetWatchList: list straight into memory */
@@ -101,8 +102,9 @@
    not running" stays a fast failure. */
 #define RA_WAIT_ROUNDS   20
 #define RA_WAIT_PAUSE_MS 500
+#define RA_WAIT_SILENT   4           /* unanswered rounds in a row before giving up on a PC that said WAIT */
 #define RA_NETPAD_WAIT_S 8           /* link and address wait before a launch with the network gamepad */
-#define RA_MAX_BYTES     (24 * 1024) /* 4096 entries, 512 chains, the hash and the headers */
+#define RA_MAX_BYTES     (33 * 1024) /* 4096 entries, 512 chains, the hash, 1024 patch entries and the headers */
 
 /* Per-call non-blocking receive. The socket is also set non-blocking via
    fcntl (see open_pc_socket), but on the menu's netman lwIP stack that
@@ -549,11 +551,69 @@ u32 raNetPadMenuButtons(void)
     return g_pad_buttons;
 }
 
-int raAskPC(const char *hash, const char *serial, const char *savepath,
+int raAskPatchKinds(const char *serial, unsigned int crc, struct ra_patch_kind *out, int max)
+{
+    struct sockaddr_in to[2];
+    char req[96];
+    char myaddr[32];
+    char *line;
+    u8 ip[4];
+    int sock, got, nto, count = 0, n = 0;
+
+    sock = open_pc_socket(myaddr, sizeof(myaddr), ip);
+    if (sock < 0)
+        return -1;
+
+    nto = pc_targets(to);
+
+    snprintf(req, sizeof(req), "RAW1 %s %08X%s", serial, crc, myaddr);
+    got = ask(sock, to, &nto, req, g_rx, sizeof(g_rx), RA_TRY);
+    disconnect(sock);
+    if (got <= 0)
+        return -2;
+
+    if (sscanf(g_rx, "RAW1 OK %d", &count) != 1 || count < 0)
+        return -3;
+
+    /* One kind per line after the first: "<bit> <entries> <name>". */
+    line = strchr(g_rx, '\n');
+    while (line != NULL && n < max && n < count) {
+        int bit = -1, entries = 0, pos = 0;
+        char *end;
+
+        line++;
+        end = strchr(line, '\n');
+        if (end != NULL)
+            *end = '\0';
+
+        /* Cuts the trailing spaces off the line. */
+        {
+            int len = (int)strlen(line);
+
+            while (len > 0 && line[len - 1] == ' ')
+                line[--len] = '\0';
+        }
+
+        if (sscanf(line, "%d %d %n", &bit, &entries, &pos) >= 2 && pos > 0 &&
+            bit >= 0 && bit < RA_PATCH_KINDS_MAX && line[pos] != '\0') {
+            out[n].bit = bit;
+            out[n].entries = entries;
+            snprintf(out[n].name, sizeof(out[n].name), "%s", line + pos);
+            n++;
+        }
+
+        line = end;
+    }
+
+    LOG("RA: the PC has %d kinds of patch for %s\n", n, serial);
+    return n;
+}
+
+int raAskPC(const char *hash, const char *serial, unsigned int crc, unsigned int kinds, const char *savepath,
             char *info, int infosz, char *info2, int info2sz)
 {
     struct sockaddr_in to[2];
-    char req[80];
+    char req[112];
     char myaddr[32];
     u8 ip[4];
     int sock, got, nto;
@@ -570,7 +630,9 @@ int raAskPC(const char *hash, const char *serial, const char *savepath,
 
     nto = pc_targets(to);
 
-    snprintf(req, sizeof(req), "RAQ1 %s %s%s", hash, serial, myaddr);
+    /* The request ends with the checksum of the executable and the
+       kinds of patch wanted. */
+    snprintf(req, sizeof(req), "RAQ1 %s %s%s %08X %X", hash, serial, myaddr, crc, kinds);
     LOG("RA: asking the PC about %s\n", hash);
 
     got = ask(sock, to, &nto, req, g_rx, sizeof(g_rx), RA_TRY);
@@ -583,18 +645,26 @@ int raAskPC(const char *hash, const char *serial, const char *savepath,
     /* WAIT means the PC hears us and is asking the RA server about this
        image. Keep asking while it answers that way. */
     {
-        int w;
+        int w, silent = 0;
 
         for (w = 0; w < RA_WAIT_ROUNDS && strncmp(g_rx, "RAA1 WAIT", 9) == 0; w++) {
             LOG("RA: PC is asking the server, waiting (%d)\n", w + 1);
 
             DelayThread(RA_WAIT_PAUSE_MS * 1000);
             got = ask(sock, to, &nto, req, g_rx, sizeof(g_rx), RA_TRY);
-            if (got <= 0) {
+            if (got > 0) {
+                silent = 0;
+                continue;
+            }
+
+            /* No reply: gives up after RA_WAIT_SILENT such rounds in a
+               row, otherwise asks again as after WAIT. */
+            if (++silent >= RA_WAIT_SILENT) {
                 LOG("RA: PC went silent while identifying the image\n");
                 disconnect(sock);
                 return -2;
             }
+            snprintf(g_rx, sizeof(g_rx), "RAA1 WAIT");
         }
     }
 

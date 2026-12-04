@@ -34,6 +34,10 @@ void *PlaceWatchBlock(void *at);
 /* Where the block put things, NULL without a list. */
 u32 *GetWatchBlockList(void);
 u32 *GetWatchBlockNodes(void);
+u32 *GetWatchBlockPatches(void);
+int GetPatchCount(void);
+/* A bit per kind of patch the loaded list carries; 0 without patches. */
+unsigned int GetPatchKinds(void);
 void *GetWatchBlockSnap(void);
 
 #endif

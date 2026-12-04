@@ -7,6 +7,7 @@
 #include "include/rawatch.h"
 #include "include/rahash.h"
 #include "include/ranet.h"
+#include "include/rapatch.h"
 #include "include/ioman.h"
 #include "modules/iopcore/common/cdvd_config.h"
 #include "include/pggsm.h"
@@ -1073,6 +1074,7 @@ static char ra_hash_name[128];
 static char ra_hash_ext[16];
 static char ra_hash_startup[16];
 static int ra_hash_format = -1; /* GAME_FORMAT_USBLD is 0: never default to it */
+static int ra_hash_patches = 0; /* the hash is for the patch list, not for a check */
 
 static void sbHashGameDeferredWorker(void);
 
@@ -1081,11 +1083,12 @@ static void sbHashGameDeferredWorker(void);
    time; the caller tells the user. */
 static volatile int ra_hash_busy = 0;
 
-int sbHashGameDeferred(const char *path, const char *name, const char *ext, const char *startup, int format)
+int sbHashGameDeferred(const char *path, const char *name, const char *ext, const char *startup, int format, int patches)
 {
     if (ra_hash_busy)
         return 0;
     ra_hash_busy = 1;
+    ra_hash_patches = patches;
 
     snprintf(ra_hash_path, sizeof(ra_hash_path), "%s", path ? path : "");
     snprintf(ra_hash_name, sizeof(ra_hash_name), "%s", name ? name : "");
@@ -1179,6 +1182,13 @@ void sbHashGame(const char *path, const char *name, const char *ext, const char 
         return;
     }
 
+    if (ra_hash_patches && strcasecmp(ext, ".VCD") == 0) {
+        guiShowRANotice("No patches for PS1 games", NULL);
+        raHashSetStepLog(NULL);
+        raHashLogClose();
+        return;
+    }
+
     if (strcasecmp(ext, ".VCD") == 0) {
         char root[64], boot[GAME_STARTUP_MAX + 1];
         int ret;
@@ -1192,7 +1202,7 @@ void sbHashGame(const char *path, const char *name, const char *ext, const char 
 
             raHashLogAdd(name, boot, hash);
             raHashStep("6-asking-pc");
-            q = raAskPC(hash, boot, path, info, sizeof(info), info2, sizeof(info2));
+            q = raAskPC(hash, boot, 0, 0, path, info, sizeof(info), info2, sizeof(info2));
             raShowAskResult(q, "image", info, info2, hash);
         } else {
             snprintf(last_err, sizeof(last_err), "VCD: code %d", ret);
@@ -1234,11 +1244,22 @@ void sbHashGame(const char *path, const char *name, const char *ext, const char 
             raHashLogAdd(name, startup, hash);
             LOG("RA: hash %s = %s\n", startup, hash);
 
+            /* For the patch list: hands the hash over and stops. */
+            if (ra_hash_patches) {
+                raHashStep("6-asking-pc-for-patches");
+                raPatchesOffer(path, startup, hash, raHashLastCrc());
+                raHashSetStepLog(NULL);
+                raHashLogClose();
+                return;
+            }
+
             /* Broadcast to the PC: does it know this image, and what
                should be read every frame. The list is stored next to
-               the game, where the loader picks it up at launch. */
+               the game, where the loader picks it up at launch. The
+               kinds of patch the game already has are asked for again. */
             raHashStep("6-asking-pc");
-            q = raAskPC(hash, startup, path, info, sizeof(info), info2, sizeof(info2));
+            q = raAskPC(hash, startup, raHashLastCrc(), raPatchesStored(path, startup), path,
+                        info, sizeof(info), info2, sizeof(info2));
             raShowAskResult(q, "image", info, info2, hash);
 
             raHashSetStepLog(NULL);
