@@ -241,6 +241,13 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
             for (n = 0; n < RA_HASH_LEN; n++)
                 args[RA_ARG_HASH + n] = config->raHash[0] != '\0' ? config->raHash[n] : '0';
 
+            args[RA_ARG_MODS - 1] = ',';
+            args[RA_ARG_MODS] = "0123456789abcdef"[(config->raMods >> 4) & 15];
+            args[RA_ARG_MODS + 1] = "0123456789abcdef"[config->raMods & 15];
+            args[RA_ARG_PROOF - 1] = ',';
+            for (n = 0; n < RA_HASH_LEN; n++)
+                args[RA_ARG_PROOF + n] = config->raProof[0] != '\0' ? config->raProof[n] : '0';
+
             args[RA_ARG_ID - 1] = ',';
             for (n = 0; n < RA_ARG_ID_MAX && config->GameID[n] != '\0'; n++)
                 args[RA_ARG_ID + n] = config->GameID[n];

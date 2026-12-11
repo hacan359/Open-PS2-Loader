@@ -59,6 +59,7 @@ static unsigned int ra_frames = 0;
    [count+4N .. +5N)           what each chain multiplies its base by */
 static u32 *ra_watch = NULL;
 static int ra_watch_count = 0;
+static int ra_flush = 0;
 static int ra_watch_bytes = 0;
 static int ra_node_at = 0; /* first node word in ra_watch */
 static int ra_node_count = 0;
@@ -168,6 +169,7 @@ void RA_SetupWatchList(void)
     ra_node_count = 0;
     ra_node_at = 0;
     ra_snap_every = 1;
+    ra_flush = config->raFlush;
 
     if (config->raWatchList == NULL || config->raWatchCount <= 0)
         return;
@@ -241,13 +243,12 @@ static void ra_snap_send(void)
 
     t0 = ra_ticks();
 
-    /* Values are read in list order and packed back to back, little
-       endian. Reads go through UNCACHED_SEG, which returns RAM: a value
-       the game wrote moments ago may still sit dirty in the EE data
-       cache, so a reading can lag by the time it takes that line to be
-       written back, usually well under a frame in a running game.
-       Cached reads would see it at once but would pull up to a thousand
-       cache lines per frame through the game's 8 KB data cache. */
+    /* With the option on, the data cache is written back first. Values
+       are then copied from RAM in list order, back to back, little
+       endian. */
+    if (ra_flush)
+        iFlushCache(WRITEBACK_DCACHE);
+
     for (i = 0; i < ra_watch_count; i++) {
         u32 e = ra_watch[i];
         u32 addr = RA_WATCH_ADDR(e);

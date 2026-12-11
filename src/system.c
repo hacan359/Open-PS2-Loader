@@ -29,6 +29,8 @@
 #include "include/pggsm.h"
 #include "include/xparam.h"
 #include "include/ranet.h"
+#include "include/rahash.h"
+#include "modules/network/common/ra_snap.h"
 
 #ifdef PADEMU
 #include <libds34bt.h>
@@ -1054,6 +1056,10 @@ void sysLaunchLoaderElf(const char *filename, const char *mode_str, int size_cdv
     config->ModStorageEnd = ModuleStorageEnd;
 
     strncpy(config->GameID, filename, CORE_GAME_ID_MAX_LEN);
+
+    config->raFlush = gRAFlush;
+    config->raMods = (config->raPatchCount > 0 ? RA_MOD_PATCHES : 0) | (config->EnableGSMOp ? RA_MOD_GSM : 0);
+    raHashProof(config->GameID, config->raHash, config->raMods, config->raProof);
 
     config->_CompatMask = compatflags;
 

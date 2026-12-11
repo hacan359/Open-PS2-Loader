@@ -724,5 +724,9 @@ gui_strings:
   string: RA network gamepad (experimental)
 - label: HINT_RA_NETPAD
   string: Buttons from the xeRAbora PAD tab, in this menu and in games on port 1
+- label: RA_FLUSH
+  string: RA exact memory read
+- label: HINT_RA_FLUSH
+  string: Writes the data cache to RAM before every RA read; can cost speed
 - label: NETPAD_MODE
   string: Network (xeRAbora)

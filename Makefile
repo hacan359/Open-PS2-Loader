@@ -221,6 +221,11 @@ endif
 
 # RetroAchievements debug variant. A flag is not a dependency: run
 # "make clean" when switching RA_DEBUG on or off.
+# The key of a release build, from the environment or the command
+# line. A build without one sends no proof.
+ifneq ($(RA_BUILD_KEY),)
+  EE_CFLAGS += -DRA_BUILD_KEY=\"$(RA_BUILD_KEY)\"
+endif
 ifeq ($(RA_DEBUG),1)
   EE_CFLAGS += -DRA_DEBUG
 endif

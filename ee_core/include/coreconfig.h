@@ -70,6 +70,13 @@ struct EECoreConfig_t
     /* The PC client's IP from the network settings, first octet on top;
        zero when the PC is found by broadcast only. */
     u32 raPcIp;
+    /* What changes the game besides the loader: RA_MOD_* bits. */
+    int raMods;
+    /* Non-zero: the data cache is written back before every snapshot. */
+    int raFlush;
+    /* The build's proof for this game, 32 hex digits; empty without a
+       build key. */
+    char raProof[33];
 
     void *eeloadCopy;
     void *initUserMemory;

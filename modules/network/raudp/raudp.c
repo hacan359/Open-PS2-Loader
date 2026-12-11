@@ -127,6 +127,8 @@ static char ra_game_id[16] = {0};
 /* The image hash of the game's watch list, from the same argument;
    empty when the list carries none. */
 static char ra_game_hash[RA_HASH_LEN + 1] = {0};
+static char ra_game_mods[3] = "00";
+static char ra_game_proof[RA_HASH_LEN + 1] = {0};
 
 /* Counters reported in every packet. */
 static u32 ra_seq = 0;      /* packets sent or skipped */
@@ -521,7 +523,7 @@ static int ra_tx_busy(void)
 /* ---- Control messages to the PC: down the raw telemetry path, not lwIP,
    which puts nothing on the wire from a running game. Headers copied from
    the telemetry frame, lengths and checksum redone. */
-#define RA_CTL_MAX 64
+#define RA_CTL_MAX 96
 
 static u8 ra_ctl_frame[RA_HDR_LEN + RA_CTL_MAX] __attribute__((aligned(16)));
 
@@ -611,6 +613,13 @@ static void ra_send_one(void)
     u32 nb = 0, parts = 1, part, sq = 0;
 
     ra_rxq = SMAP_REG8(SMAP_R_RXFIFO_FRAME_CNT);
+
+    /* Game from a share: the snapshot is skipped while received frames
+       are queued for the game's stream. */
+    if (!ra_rx_in_game && ra_rxq != 0) {
+        ra_skip++;
+        return;
+    }
 
     /* Checked once per snapshot, not per part: dropping the last part
        of three would waste the two already sent. Busy means the whole
@@ -818,7 +827,12 @@ static int ra_discover(void)
                    vanish silently. Keep asking in that case. */
                 if (ip != 0 && ip != INADDR_BROADCAST && ra_next_hop_mac(ip, ra_dst_mac)) {
                     ra_dst_ip = ip;
-                    ra_sock = s; /* kept open: the PC's unlock notices arrive here */
+                    /* Kept open for unlock notices; closed for a game
+                       from a share, which receives none. */
+                    if (ra_rx_in_game)
+                        ra_sock = s;
+                    else
+                        lwip_close(s);
                     return 1;
                 }
             }
@@ -1151,7 +1165,8 @@ static void ra_heartbeat(void)
 }
 
 /* Every second: "RAI1 <serial> <hash>", so a PC client that has never
-   seen this game knows which image runs. Nothing without a hash. */
+   seen this game knows which image runs. Nothing without a hash. A
+   build with a proof appends " <mods> <proof>". */
 static void ra_identify(void)
 {
     char msg[RA_CTL_MAX];
@@ -1170,6 +1185,14 @@ static void ra_identify(void)
     msg[n++] = ' ';
     for (i = 0; i < RA_HASH_LEN; i++)
         msg[n++] = ra_game_hash[i];
+    if (ra_game_proof[0] != '\0') {
+        msg[n++] = ' ';
+        msg[n++] = ra_game_mods[0];
+        msg[n++] = ra_game_mods[1];
+        msg[n++] = ' ';
+        for (i = 0; i < RA_HASH_LEN; i++)
+            msg[n++] = ra_game_proof[i];
+    }
     ra_ctl_send(msg, n);
 }
 
@@ -1300,6 +1323,17 @@ int _start(int argc, char *argv[])
                 zeros += ra_game_hash[i] == '0';
             }
             ra_game_hash[zeros == RA_HASH_LEN ? 0 : RA_HASH_LEN] = '\0';
+        }
+        if (len >= RA_ARG_PROOF + RA_HASH_LEN && argv[1][RA_ARG_PROOF - 1] == ',') {
+            int i, zeros = 0;
+
+            ra_game_mods[0] = argv[1][RA_ARG_MODS];
+            ra_game_mods[1] = argv[1][RA_ARG_MODS + 1];
+            for (i = 0; i < RA_HASH_LEN; i++) {
+                ra_game_proof[i] = argv[1][RA_ARG_PROOF + i];
+                zeros += ra_game_proof[i] == '0';
+            }
+            ra_game_proof[zeros == RA_HASH_LEN ? 0 : RA_HASH_LEN] = '\0';
         }
         if (len >= RA_ARG_ID + 1 && argv[1][RA_ARG_ID - 1] == ',') {
             int i;

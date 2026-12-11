@@ -86,6 +86,10 @@ struct ra_event
     unsigned int arg;
 };
 
+/* Bits for what changes the game. */
+#define RA_MOD_PATCHES 0x01 /* memory patches */
+#define RA_MOD_GSM     0x02 /* a forced video mode */
+
 /* The load argument ee_core hands raudp as argv[1], comma separated:
      RA_ARG_SNAP   eight hex digits, the snapshot buffer in IOP RAM
      RA_ARG_EVENT  eight hex digits, the event buffer in EE RAM
@@ -95,6 +99,9 @@ struct ra_event
                    octet on top; zero: find the PC by broadcast only
      RA_ARG_HASH   RA_HASH_LEN characters, the image hash of the list;
                    all '0' when the list carries none
+     RA_ARG_MODS   two hex digits, RA_MOD_* bits
+     RA_ARG_PROOF  RA_HASH_LEN characters, the build's proof; all '0'
+                   without one
      RA_ARG_ID     the game's serial, up to RA_ARG_ID_MAX characters
    argv[2] to argv[4] are SMAP's ipconfig strings: own IP, netmask,
    gateway. Both sides build and parse the argument by these offsets. */
@@ -103,7 +110,9 @@ struct ra_event
 #define RA_ARG_RX     18
 #define RA_ARG_PC     20
 #define RA_ARG_HASH   29
-#define RA_ARG_ID     62
+#define RA_ARG_MODS   62
+#define RA_ARG_PROOF  65
+#define RA_ARG_ID     98
 #define RA_ARG_ID_MAX 15
 #define RA_ARG_MAX    (RA_ARG_ID + RA_ARG_ID_MAX) /* characters before the terminator */
 

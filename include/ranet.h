@@ -26,8 +26,9 @@ struct ra_patch_kind
 };
 
 /* Asks the PC which kinds of patch it has for an executable. Returns
-   how many were stored in out, 0 when there are none, a negative value
-   when the PC did not answer or the reply is malformed. */
+   how many were stored in out, 0 when there are none, -4 when the PC
+   sends none because hardcore is on, another negative value when the PC did
+   not answer or the reply is malformed. */
 int raAskPatchKinds(const char *serial, unsigned int crc, struct ra_patch_kind *out, int max);
 
 /* Brings the menu network up for a launch that carries a watch list: the

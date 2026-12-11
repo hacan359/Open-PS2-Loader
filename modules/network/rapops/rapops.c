@@ -126,6 +126,12 @@ int _start(int argc, char *argv[])
     args[RA_ARG_HASH - 1] = ',';
     for (n = 0; n < RA_HASH_LEN; n++)
         args[RA_ARG_HASH + n] = g_cfg.hash[0] != '\0' ? g_cfg.hash[n] : '0';
+    args[RA_ARG_MODS - 1] = ',';
+    args[RA_ARG_MODS] = '0';
+    args[RA_ARG_MODS + 1] = '0';
+    args[RA_ARG_PROOF - 1] = ',';
+    for (n = 0; n < RA_HASH_LEN; n++)
+        args[RA_ARG_PROOF + n] = '0';
     args[RA_ARG_ID - 1] = ',';
     for (n = 0; n < RA_ARG_ID_MAX && g_cfg.game_id[n] != '\0'; n++)
         args[RA_ARG_ID + n] = g_cfg.game_id[n];

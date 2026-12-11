@@ -66,6 +66,10 @@ void raPatchesOffer(const char *path, const char *startup, const char *hash, uns
     g_offer.on = raPatchesStored(path, startup);
 
     n = raAskPatchKinds(startup, crc, g_offer.kinds, RAP_ROWS);
+    if (n == -4) {
+        guiShowRANotice("Patches are off in hardcore mode", "Turn hardcore off in the PC client");
+        return;
+    }
     if (n < 0) {
         char code[24];
 

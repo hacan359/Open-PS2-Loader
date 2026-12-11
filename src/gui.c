@@ -862,6 +862,7 @@ void guiShowNetConfig(void)
         diaSetInt(diaNetConfig, NETCFG_RA_PC_IP_0 + i, ra_pc_ip[i]);
     }
     diaSetInt(diaNetConfig, NETCFG_RA_NETPAD, gRANetPad);
+    diaSetInt(diaNetConfig, NETCFG_RA_FLUSH, gRAFlush);
 
     for (i = 0; i < 3; ++i)
         diaSetVisible(diaNetConfig, NETCFG_SHARE_IP_ADDR_DOT_0 + i, !gPCShareAddressIsNetBIOS);
@@ -900,6 +901,7 @@ void guiShowNetConfig(void)
             diaGetInt(diaNetConfig, NETCFG_RA_PC_IP_0 + i, &ra_pc_ip[i]);
         }
         diaGetInt(diaNetConfig, NETCFG_RA_NETPAD, &gRANetPad);
+        diaGetInt(diaNetConfig, NETCFG_RA_FLUSH, &gRAFlush);
         raNetPadMenuStart();
         diaGetInt(diaNetConfig, NETCFG_ETHOPMODE, &gETHOpMode);
 

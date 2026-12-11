@@ -575,8 +575,15 @@ int raAskPatchKinds(const char *serial, unsigned int crc, struct ra_patch_kind *
     if (sscanf(g_rx, "RAW1 OK %d", &count) != 1 || count < 0)
         return -3;
 
-    /* One kind per line after the first: "<bit> <entries> <name>". */
     line = strchr(g_rx, '\n');
+    {
+        const char *mark = strstr(g_rx, " HARDCORE");
+
+        if (mark != NULL && (line == NULL || mark < line))
+            return -4;
+    }
+
+    /* One kind per line after the first: "<bit> <entries> <name>". */
     while (line != NULL && n < max && n < count) {
         int bit = -1, entries = 0, pos = 0;
         char *end;

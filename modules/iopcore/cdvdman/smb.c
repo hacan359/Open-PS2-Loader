@@ -22,6 +22,10 @@
 
 #define USE_CUSTOM_RECV 1
 
+// The 32-bit NT status of a response: Eclass is the low 16 bits, Ecode the high 16 bits.
+// Both are signed shorts and are converted to unsigned first.
+#define SMB_STATUS(h) ((u32)(u16)(h).Eclass | ((u32)(u16)(h).Ecode << 16))
+
 //Round up the erasure amount, so that memset can erase memory word-by-word.
 #define ZERO_PKT_ALIGNED(hdr, hdrSize) memset((hdr), 0, ((hdrSize) + 3) & ~3)
 
@@ -413,7 +417,7 @@ lbl_session_setup:
         return -1;
 
     // check there's no auth failure
-    if ((server_specs.SecurityMode == SERVER_USER_SECURITY_LEVEL) && ((SSRsp->smbH.Eclass | (SSRsp->smbH.Ecode << 16)) == STATUS_LOGON_FAILURE) && (AuthType == NTLM_AUTH)) {
+    if ((server_specs.SecurityMode == SERVER_USER_SECURITY_LEVEL) && (SMB_STATUS(SSRsp->smbH) == STATUS_LOGON_FAILURE) && (AuthType == NTLM_AUTH)) {
         AuthType = LM_AUTH;
         goto lbl_session_setup;
     }
@@ -583,7 +587,7 @@ int smb_Close(int FID)
     }
 
     // check there's no error
-    if ((CRsp->smbH.Eclass | (CRsp->smbH.Ecode << 16)) != STATUS_SUCCESS) {
+    if (SMB_STATUS(CRsp->smbH) != STATUS_SUCCESS) {
         //      SIGNALIOSEMA(smb_io_sema);
         return -EIO;
     }
@@ -593,6 +597,45 @@ int smb_Close(int FID)
     return 0;
 }
 
+#ifdef USE_CUSTOM_RECV
+//-------------------------------------------------------------------------
+// Receive the reply in SMB_buf from byte *rcv_size up to byte size (session header included).
+// Returns 0, or -2 when the connection was closed (0) or failed (< 0) first.
+static int smb_RecvReplyRest(int *rcv_size, int size)
+{
+    int r;
+
+    while (*rcv_size < size) {
+        r = plwip_recvfrom(main_socket, NULL, 0, &((u8 *)&SMB_buf)[*rcv_size], size - *rcv_size, 0, NULL, NULL);
+        if (r <= 0)
+            return -2;
+        *rcv_size += r;
+    }
+
+    return 0;
+}
+
+//-------------------------------------------------------------------------
+// Receives and drops the rest of a rejected reply, up to byte size.
+// Returns -EIO, or -2 when the connection was closed or failed first.
+static int smb_DrainReply(int rcv_size, int size)
+{
+    int r, n;
+
+    while (rcv_size < size) {
+        n = size - rcv_size;
+        if (n > (int)sizeof(SMB_buf))
+            n = (int)sizeof(SMB_buf);
+        r = plwip_recvfrom(main_socket, NULL, 0, &SMB_buf, n, 0, NULL, NULL);
+        if (r <= 0)
+            return -2;
+        rcv_size += r;
+    }
+
+    return -EIO;
+}
+#endif
+
 //-------------------------------------------------------------------------
 static int smb_ReadAndX(u16 FID, u32 offsetlow, u32 offsethigh, void *readbuf, int nbytes)
 {
@@ -600,7 +643,7 @@ static int smb_ReadAndX(u16 FID, u32 offsetlow, u32 offsethigh, void *readbuf, i
     ReadAndXResponse_t *RRsp = &SMB_buf.smb.readAndXResponse;
     register int r, DataLength;
 #ifdef USE_CUSTOM_RECV
-    int rcv_size, expected_size;
+    int rcv_size, expected_size, header_size;
 #else
     int padding;
 #endif
@@ -636,12 +679,36 @@ static int smb_ReadAndX(u16 FID, u32 offsetlow, u32 offsethigh, void *readbuf, i
             return -2;
     } while (nb_GetPacketType() != 0); // dropping NBSS Session Keep alive
 
+    // Collects the session header, then the READ_ANDX response header, in SMB_buf.
+    // An error response is shorter than that header and is collected whole.
+    if (smb_RecvReplyRest(&rcv_size, 4) < 0)
+        return -2;
     expected_size = nb_GetSessionMessageLength() + 4;
+    header_size = (int)sizeof(ReadAndXResponse_t) + 4;
+    if (smb_RecvReplyRest(&rcv_size, expected_size < header_size ? expected_size : header_size) < 0)
+        return -2;
+
+    // An error status: the rest of the reply is dropped and the request fails.
+    if (SMB_STATUS(RRsp->smbH) != STATUS_SUCCESS)
+        return smb_DrainReply(rcv_size, expected_size);
+    // A reply shorter than a READ_ANDX response, or with DataOffset outside the reply or SMB_buf,
+    // is rejected.
+    if (expected_size < header_size || RRsp->DataOffset < (int)sizeof(ReadAndXResponse_t) || RRsp->DataOffset + 4 > expected_size || RRsp->DataOffset + 4 > (int)sizeof(SMB_buf))
+        return smb_DrainReply(rcv_size, expected_size);
+    // A reply with more data than requested, or a DataLength over the data it carries, is rejected.
     DataLength = (int)(((u32)RRsp->DataLengthHigh << 16) | RRsp->DataLengthLow);
+    if (expected_size - RRsp->DataOffset - 4 > nbytes || (u32)DataLength > (u32)(expected_size - RRsp->DataOffset - 4))
+        return smb_DrainReply(rcv_size, expected_size);
+    // Collects the padding between the header and the data.
+    if (smb_RecvReplyRest(&rcv_size, RRsp->DataOffset + 4) < 0)
+        return -2;
 
     // Handle fragmented packets
     while (rcv_size < expected_size) {
         r = plwip_recvfrom(main_socket, NULL, 0, &((u8 *)readbuf)[rcv_size - RRsp->DataOffset - 4], expected_size - rcv_size, 0, NULL, NULL); // - rcv_size
+        // 0: the connection is closed, < 0: an error
+        if (r <= 0)
+            return -2;
         rcv_size += r;
     }
 #else
@@ -650,7 +717,7 @@ static int smb_ReadAndX(u16 FID, u32 offsetlow, u32 offsethigh, void *readbuf, i
         return -EIO;
 
     // check there's no error
-    if ((RRsp->smbH.Eclass | (RRsp->smbH.Ecode << 16)) != STATUS_SUCCESS)
+    if (SMB_STATUS(RRsp->smbH) != STATUS_SUCCESS)
         return -EIO;
 
     //Skip any padding bytes.
@@ -686,8 +753,11 @@ int smb_ReadFile(u16 FID, u32 offsetlow, u32 offsethigh, void *readbuf, int nbyt
         toRead = remaining > CLIENT_MAX_RECV_SIZE ? CLIENT_MAX_RECV_SIZE : remaining;
 
         result = smb_ReadAndX(FID, offsetlow, offsethigh, ptr, toRead);
-        if (result <= 0)
-            return result;
+        if (result <= 0) {
+            SIGNALIOSEMA(smb_io_sema);
+            // Zero bytes: the end of the file (MS-CIFS 3.3.5.36). Returns the bytes received before it.
+            return (result == 0) ? nbytes - remaining : result;
+        }
 
         //Check for and handle overflow.
         if (offsetlow + result < offsetlow)
@@ -735,10 +805,15 @@ static int smb_WriteAndX(u16 FID, u32 offsetlow, u32 offsethigh, void *writebuf,
         return -EIO;
 
     // check there's no error
-    if ((WRsp->smbH.Eclass | (WRsp->smbH.Ecode << 16)) != STATUS_SUCCESS)
+    if (SMB_STATUS(WRsp->smbH) != STATUS_SUCCESS)
         return -EIO;
 
-    return nbytes;
+    // Returns the server's Count: a server may store fewer bytes than it was sent (MS-CIFS 2.2.4.43.2).
+    // A reply shorter than the six-word response, a WordCount under 6, or a Count over nbytes is an error.
+    if (r < (int)sizeof(WriteAndXResponse_t) || WRsp->smbWordcount < 6 || WRsp->Count > nbytes)
+        return -EIO;
+
+    return WRsp->Count;
 }
 
 int smb_WriteFile(u16 FID, u32 offsetlow, u32 offsethigh, void *writebuf, int nbytes)
@@ -755,8 +830,10 @@ int smb_WriteFile(u16 FID, u32 offsetlow, u32 offsethigh, void *writebuf, int nb
         toWrite = remaining > CLIENT_MAX_XMIT_SIZE ? CLIENT_MAX_XMIT_SIZE : remaining;
 
         result = smb_WriteAndX(FID, offsetlow, offsethigh, ptr, toWrite);
-        if (result <= 0)
+        if (result <= 0) {
+            SIGNALIOSEMA(smb_io_sema);
             return result;
+        }
 
         //Check for and handle overflow.
         if (offsetlow + result < offsetlow)

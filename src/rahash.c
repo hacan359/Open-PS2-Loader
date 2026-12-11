@@ -381,6 +381,28 @@ static void md5_hex(const md5_byte_t *digest, char *out33)
     out33[32] = '\0';
 }
 
+#ifndef RA_BUILD_KEY
+#define RA_BUILD_KEY ""
+#endif
+
+void raHashProof(const char *serial, const char *hash, int mods, char *out33)
+{
+    static const char key[] = RA_BUILD_KEY;
+    md5_state_t md5;
+    md5_byte_t digest[16];
+    char text[96];
+
+    out33[0] = '\0';
+    if (key[0] == '\0' || hash[0] == '\0')
+        return;
+    snprintf(text, sizeof(text), ":%s:%s:%02x", serial, hash, mods & 0xff);
+    md5_init(&md5);
+    md5_append(&md5, (const md5_byte_t *)key, (int)strlen(key));
+    md5_append(&md5, (const md5_byte_t *)text, (int)strlen(text));
+    md5_finish(&md5, digest);
+    md5_hex(digest, out33);
+}
+
 /* MD5( name || contents of that file ), the way RetroAchievements does
    it. Shared by the image and the disc. */
 static int hash_boot_exec(const struct ra_src *src, const char *startup, char *out33)
