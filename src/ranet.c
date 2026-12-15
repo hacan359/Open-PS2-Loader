@@ -316,9 +316,15 @@ int raLaunchNetPadUsable(void)
     return ok;
 }
 
+/* The PC that sent the last launch, first octet on top; stands in for
+   the RA client IP while that setting is empty. */
+static u32 g_launch_pc = 0;
+
 u32 raNetPCAddr(void)
 {
-    return ((u32)ra_pc_ip[0] << 24) | ((u32)ra_pc_ip[1] << 16) | ((u32)ra_pc_ip[2] << 8) | (u32)ra_pc_ip[3];
+    u32 ip = ((u32)ra_pc_ip[0] << 24) | ((u32)ra_pc_ip[1] << 16) | ((u32)ra_pc_ip[2] << 8) | (u32)ra_pc_ip[3];
+
+    return ip != 0 ? ip : g_launch_pc;
 }
 
 /* Fills the places a request goes: the broadcast, and the RA client IP
@@ -362,9 +368,21 @@ static int g_pad_thread = -1;
 static volatile int g_pad_stop = 0;
 static volatile int g_pad_net_tried = 0;
 static volatile int g_pad_closed = 1;
+/* Set while another request needs a socket: the menu stack has few UDP
+   sockets, so the listener closes its own until the request ends. */
+static volatile int g_pad_hold = 0;
+static volatile int g_pad_held = 0;
 static volatile u32 g_pad_buttons = 0;
 static volatile u32 g_pad_seen = 0;
 static u32 g_pad_seq = 0;
+
+/* A launch from the PC: the line, taken by the menu's frame loop, and
+   the answer the listener sends back. */
+static char g_launch_line[256];
+static volatile int g_launch_ready = 0;
+static char g_reply[96];
+static struct sockaddr_in g_reply_to;
+static volatile int g_reply_ready = 0;
 
 extern void *_gp;
 
@@ -457,6 +475,16 @@ static void pad_menu_thread(void *arg)
     (void)arg;
 
     while (!g_pad_stop) {
+        if (g_pad_hold) {
+            if (sock >= 0) {
+                disconnect(sock);
+                sock = -1;
+            }
+            g_pad_closed = 1;
+            g_pad_held = 1;
+            DelayThread(RA_PAD_POLL_MS * 1000);
+            continue;
+        }
         if (sock < 0) {
             if (g_pad_net_tried)
                 sock = pad_menu_open();
@@ -473,7 +501,23 @@ static void pad_menu_thread(void *arg)
             if (n <= 0)
                 break;
             g_pad_rx[n] = '\0';
+            if (gRAPcGames && n > 5 && strncmp(g_pad_rx, "RAL1 ", 5) == 0) {
+                /* Two copies arrive, unicast and broadcast; one launch. */
+                if (!g_launch_ready) {
+                    snprintf(g_launch_line, sizeof(g_launch_line), "%s", g_pad_rx);
+                    g_reply_to = from;
+                    g_reply_to.sin_port = htons(RA_PORT);
+                    g_launch_pc = ntohl(from.sin_addr.s_addr);
+                    g_launch_ready = 1;
+                }
+                continue;
+            }
             pad_menu_take(g_pad_rx, n);
+        }
+
+        if (g_reply_ready) {
+            sendto(sock, g_reply, strlen(g_reply), 0, (struct sockaddr *)&g_reply_to, sizeof(g_reply_to));
+            g_reply_ready = 0;
         }
 
         if (pad_ms() - last_hello >= RA_PAD_HELLO_MS) {
@@ -509,7 +553,7 @@ void raNetPadMenuStart(void)
 {
     ee_thread_t th;
 
-    if (g_pad_thread >= 0 || !gRANetPad)
+    if (g_pad_thread >= 0 || !(gRANetPad || gRAPcGames))
         return;
 
     memset(&th, 0, sizeof(th));
@@ -541,6 +585,30 @@ void raNetPadMenuStop(void)
         DelayThread(10 * 1000);
 }
 
+int raPcLaunchTake(char *line, int size)
+{
+    if (!g_launch_ready)
+        return 0;
+    snprintf(line, size, "%s", g_launch_line);
+    return 1;
+}
+
+void raPcLaunchDone(void)
+{
+    g_launch_ready = 0;
+}
+
+void raPcLaunchReply(const char *text)
+{
+    int i;
+
+    snprintf(g_reply, sizeof(g_reply), "%s", text);
+    g_reply_ready = 1;
+    /* The listener sends it on its next turn. */
+    for (i = 0; i < 50 && g_reply_ready; i++)
+        DelayThread(10 * 1000);
+}
+
 /* The PC's buttons in libpad order, a set bit for a pressed one; 0 once
    the PC has been quiet for half a second. */
 u32 raNetPadMenuButtons(void)
@@ -551,7 +619,7 @@ u32 raNetPadMenuButtons(void)
     return g_pad_buttons;
 }
 
-int raAskPatchKinds(const char *serial, unsigned int crc, struct ra_patch_kind *out, int max)
+static int ask_patch_kinds(const char *serial, unsigned int crc, struct ra_patch_kind *out, int max)
 {
     struct sockaddr_in to[2];
     char req[96];
@@ -616,8 +684,8 @@ int raAskPatchKinds(const char *serial, unsigned int crc, struct ra_patch_kind *
     return n;
 }
 
-int raAskPC(const char *hash, const char *serial, unsigned int crc, unsigned int kinds, const char *savepath,
-            char *info, int infosz, char *info2, int info2sz)
+static int ask_pc(const char *hash, const char *serial, unsigned int crc, unsigned int kinds, const char *savepath,
+                  char *info, int infosz, char *info2, int info2sz)
 {
     struct sockaddr_in to[2];
     char req[112];
@@ -855,7 +923,7 @@ int raAskPC(const char *hash, const char *serial, unsigned int crc, unsigned int
 /* Link test for the menu: asks every 250 ms for up to three seconds.
    The reply's source address and the version in its text tell what
    answered; the round trip is measured with clock(). */
-int raNetTestLink(char *line1, int sz1, char *line2, int sz2)
+static int test_link(char *line1, int sz1, char *line2, int sz2)
 {
     struct sockaddr_in to[2], from;
     socklen_t fromlen;
@@ -937,4 +1005,53 @@ int raNetTestLink(char *line1, int sz1, char *line2, int sz2)
     }
 
     return 1;
+}
+
+/* Closes the menu listener's socket and waits up to a second for it. */
+static void pad_hold(void)
+{
+    int i;
+
+    if (g_pad_thread < 0 || g_pad_stop)
+        return;
+    g_pad_held = 0;
+    g_pad_hold = 1;
+    for (i = 0; i < 100 && !g_pad_held && !g_pad_stop; i++)
+        DelayThread(10 * 1000);
+}
+
+static void pad_release(void)
+{
+    g_pad_hold = 0;
+}
+
+int raAskPatchKinds(const char *serial, unsigned int crc, struct ra_patch_kind *out, int max)
+{
+    int r;
+
+    pad_hold();
+    r = ask_patch_kinds(serial, crc, out, max);
+    pad_release();
+    return r;
+}
+
+int raAskPC(const char *hash, const char *serial, unsigned int crc, unsigned int kinds, const char *savepath,
+            char *info, int infosz, char *info2, int info2sz)
+{
+    int r;
+
+    pad_hold();
+    r = ask_pc(hash, serial, crc, kinds, savepath, info, infosz, info2, info2sz);
+    pad_release();
+    return r;
+}
+
+int raNetTestLink(char *line1, int sz1, char *line2, int sz2)
+{
+    int r;
+
+    pad_hold();
+    r = test_link(line1, sz1, line2, sz2);
+    pad_release();
+    return r;
 }

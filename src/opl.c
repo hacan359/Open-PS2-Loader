@@ -160,6 +160,7 @@ int gEnableBdmHDD;
 int gAutosort;
 int gRABadgeSuffix;
 int gRANetPad;
+int gRAPcGames;
 int gRAFlush;
 int gAutoRefresh;
 int gEnableNotifications;
@@ -981,6 +982,7 @@ static void _loadConfig()
             configGetInt(configOPL, CONFIG_OPL_AUTO_SORT, &gAutosort);
             configGetInt(configOPL, CONFIG_OPL_RA_BADGE_SUFFIX, &gRABadgeSuffix);
             configGetInt(configOPL, CONFIG_OPL_RA_NETPAD, &gRANetPad);
+            configGetInt(configOPL, CONFIG_OPL_RA_PCGAMES, &gRAPcGames);
             configGetInt(configOPL, CONFIG_OPL_RA_FLUSH, &gRAFlush);
             configGetInt(configOPL, CONFIG_OPL_AUTO_REFRESH, &gAutoRefresh);
             configGetInt(configOPL, CONFIG_OPL_DEFAULT_DEVICE, &gDefaultDevice);
@@ -1162,6 +1164,7 @@ static void _saveConfig()
         configSetInt(configOPL, CONFIG_OPL_AUTO_SORT, gAutosort);
         configSetInt(configOPL, CONFIG_OPL_RA_BADGE_SUFFIX, gRABadgeSuffix);
         configSetInt(configOPL, CONFIG_OPL_RA_NETPAD, gRANetPad);
+        configSetInt(configOPL, CONFIG_OPL_RA_PCGAMES, gRAPcGames);
         configSetInt(configOPL, CONFIG_OPL_RA_FLUSH, gRAFlush);
         configSetInt(configOPL, CONFIG_OPL_AUTO_REFRESH, gAutoRefresh);
         configSetInt(configOPL, CONFIG_OPL_DEFAULT_DEVICE, gDefaultDevice);
@@ -1808,6 +1811,7 @@ static void setDefaults(void)
     gAutosort = 1;
     gRABadgeSuffix = 0;
     gRANetPad = 0;
+    gRAPcGames = 0;
     gRAFlush = 0;
     gAutoRefresh = 0;
     gEnableDebug = 0;

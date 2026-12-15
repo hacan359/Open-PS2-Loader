@@ -116,4 +116,10 @@ struct ra_event
 #define RA_ARG_ID_MAX 15
 #define RA_ARG_MAX    (RA_ARG_ID + RA_ARG_ID_MAX) /* characters before the terminator */
 
+/* The agent's version, sent with the proof: semantic, 24 characters at
+   most. A release build sets it on the make line. */
+#ifndef RA_AGENT_VERSION
+#define RA_AGENT_VERSION "0.0.0"
+#endif
+
 #endif /* __RA_SNAP_H__ */

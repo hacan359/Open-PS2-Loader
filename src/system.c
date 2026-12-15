@@ -397,6 +397,7 @@ void sysExecExit(void)
 #define CORE_IRX_ILINK  0x80
 #define CORE_IRX_MX4SIO 0x100
 #define CORE_IRX_MMCE   0x200
+#define CORE_IRX_UDPFS  0x400
 
 typedef struct
 {
@@ -488,6 +489,8 @@ static unsigned int sendIrxKernelRAM(const char *startup, const char *mode_str, 
         modules |= CORE_IRX_HDD;
     else if (!strcmp(mode_str, "MMCE_MODE"))
         modules |= CORE_IRX_MMCE;
+    else if (!strcmp(mode_str, "UDPFS_MODE"))
+        modules |= CORE_IRX_UDPFS;
 
     /* RA: telemetry goes over the network whatever the boot device, so
        the network modules follow the game even off USB. Only when there
@@ -505,6 +508,10 @@ static unsigned int sendIrxKernelRAM(const char *startup, const char *mode_str, 
     if (gEnablePadEmu && (gPadEmuSettings & 0xFF) == PADEMU_SOURCE_NET)
         modules |= CORE_IRX_ETH;
 #endif
+    /* A game from the PC: the UDPFS chain owns the network adapter, so
+       lwIP and its SMAP stay out, and telemetry rides on the ministack. */
+    if (modules & CORE_IRX_UDPFS)
+        modules &= ~(CORE_IRX_ETH | CORE_IRX_SMB);
 
     irxtable = (irxtab_t *)ModuleStorage;
     irxptr_tab = (irxptr_t *)((unsigned char *)irxtable + sizeof(irxtab_t));
@@ -592,6 +599,17 @@ static unsigned int sendIrxKernelRAM(const char *startup, const char *mode_str, 
     if (modules & CORE_IRX_SMB) {
         irxptr_tab[modcount].info = size_smbinit_irx | SET_OPL_MOD_ID(OPL_MODULE_ID_SMBINIT);
         irxptr_tab[modcount++].ptr = (void *)&smbinit_irx;
+    }
+    if (modules & CORE_IRX_UDPFS) {
+        irxptr_tab[modcount].info = size_udpfs_smap_irx | SET_OPL_MOD_ID(OPL_MODULE_ID_UDPFS_SMAP);
+        irxptr_tab[modcount++].ptr = (void *)&udpfs_smap_irx;
+        irxptr_tab[modcount].info = size_udpfs_ministack_irx | SET_OPL_MOD_ID(OPL_MODULE_ID_UDPFS_MINISTACK);
+        irxptr_tab[modcount++].ptr = (void *)&udpfs_ministack_irx;
+        irxptr_tab[modcount].info = size_udpfs_fhi_irx | SET_OPL_MOD_ID(OPL_MODULE_ID_UDPFS_FHI);
+        irxptr_tab[modcount++].ptr = (void *)&udpfs_fhi_irx;
+        /* Telemetry, the gamepad export included, on the same stack. */
+        irxptr_tab[modcount].info = size_raudp_ms_irx | SET_OPL_MOD_ID(OPL_MODULE_ID_RAUDP);
+        irxptr_tab[modcount++].ptr = (void *)&raudp_ms_irx;
     }
 
     /* RA: the telemetry gateway rides with the network modules it

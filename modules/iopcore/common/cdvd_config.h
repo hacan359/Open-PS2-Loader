@@ -96,6 +96,13 @@ struct cdvdman_settings_mmce
     //vmc_id is in mcemu struct
 } __attribute__((packed));
 
+// A game started from the PC over UDPFS: the server's handle of the ISO the PC client holds open.
+struct cdvdman_settings_udpfs
+{
+    struct cdvdman_settings_common common;
+    int iso_handle;
+} __attribute__((packed));
+
 #define CDVDMAN_SETTINGS_DEFAULT_COMMON                    \
     {                                                      \
         0x68, 0x68, 0x1234, 0x39393939, "DSKID", 16, 8, 16 \

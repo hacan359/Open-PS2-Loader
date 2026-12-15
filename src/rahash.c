@@ -26,6 +26,7 @@
 #include "include/ioman.h"
 #include "include/md5.h"
 #include "include/rahash.h"
+#include "modules/network/common/ra_snap.h"
 
 /* NEWLIB_PORT_AWARE lifts the #error about calling fileXio directly.
    supportbase.c and hddsupport.c do the same: the calls are deliberate,
@@ -390,12 +391,12 @@ void raHashProof(const char *serial, const char *hash, int mods, char *out33)
     static const char key[] = RA_BUILD_KEY;
     md5_state_t md5;
     md5_byte_t digest[16];
-    char text[96];
+    char text[128];
 
     out33[0] = '\0';
     if (key[0] == '\0' || hash[0] == '\0')
         return;
-    snprintf(text, sizeof(text), ":%s:%s:%02x", serial, hash, mods & 0xff);
+    snprintf(text, sizeof(text), ":%s:%s:%02x:%s", serial, hash, mods & 0xff, RA_AGENT_VERSION);
     md5_init(&md5);
     md5_append(&md5, (const md5_byte_t *)key, (int)strlen(key));
     md5_append(&md5, (const md5_byte_t *)text, (int)strlen(text));

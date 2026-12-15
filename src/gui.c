@@ -6,6 +6,7 @@
 
 #include "include/opl.h"
 #include "include/gui.h"
+#include "include/pclaunch.h"
 #include "include/ranet.h"
 #include "include/renderman.h"
 #include "include/menusys.h"
@@ -862,6 +863,7 @@ void guiShowNetConfig(void)
         diaSetInt(diaNetConfig, NETCFG_RA_PC_IP_0 + i, ra_pc_ip[i]);
     }
     diaSetInt(diaNetConfig, NETCFG_RA_NETPAD, gRANetPad);
+    diaSetInt(diaNetConfig, NETCFG_RA_PCGAMES, gRAPcGames);
     diaSetInt(diaNetConfig, NETCFG_RA_FLUSH, gRAFlush);
 
     for (i = 0; i < 3; ++i)
@@ -901,6 +903,7 @@ void guiShowNetConfig(void)
             diaGetInt(diaNetConfig, NETCFG_RA_PC_IP_0 + i, &ra_pc_ip[i]);
         }
         diaGetInt(diaNetConfig, NETCFG_RA_NETPAD, &gRANetPad);
+        diaGetInt(diaNetConfig, NETCFG_RA_PCGAMES, &gRAPcGames);
         diaGetInt(diaNetConfig, NETCFG_RA_FLUSH, &gRAFlush);
         raNetPadMenuStart();
         diaGetInt(diaNetConfig, NETCFG_ETHOPMODE, &gETHOpMode);
@@ -1696,6 +1699,10 @@ void guiMainLoop(void)
            background chatter, so they must not depend on the
            "Notifications" setting, which is off by default. */
         guiShowRANotices();
+
+        /* RA: a game the PC client requested. Does not return when the
+           game boots. */
+        raPcLaunchPoll();
 
         if (gEnableNotifications)
             guiShowNotifications();

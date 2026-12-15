@@ -1,0 +1,8 @@
+SMAP network adapter driver of the UDPFS chain.
+
+From Neutrino (https://github.com/rickgaiser/neutrino), iop/smap, commit
+06188cce7cd07d2a158cb4b2646c5719fc16a565, by way of RiptOPL
+(https://github.com/NathanNeurotic/RiptOPL). Academic Free License 3.0.
+
+Changes: built with the PS2SDK sample Makefiles; smap_transmit waits up to two seconds for the link
+and fails when it does not come up; smap_fifo_read stores the last byte of an odd byte count.

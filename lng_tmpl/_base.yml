@@ -724,6 +724,10 @@ gui_strings:
   string: RA network gamepad (experimental)
 - label: HINT_RA_NETPAD
   string: Buttons from the xeRAbora PAD tab, in this menu and in games on port 1
+- label: RA_PCGAMES
+  string: RA games from the PC (experimental)
+- label: HINT_RA_PCGAMES
+  string: Starts the games the xeRAbora client sends; the image comes from the PC over the cable
 - label: RA_FLUSH
   string: RA exact memory read
 - label: HINT_RA_FLUSH

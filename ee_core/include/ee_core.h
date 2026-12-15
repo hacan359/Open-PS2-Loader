@@ -77,6 +77,9 @@ enum GAME_MODE {
        serves cdrom0:. */
     DISC_MODE,
     MMCE_MODE,
+    /* A game started from the PC over UDPFS. The UDPFS chain owns the
+       network; telemetry goes through its ministack. */
+    UDPFS_MODE,
 };
 
 extern int EnableDebug;

@@ -51,6 +51,12 @@ enum OPL_MODULE_ID {
     OPL_MODULE_ID_MMCEDRV,
     OPL_MODULE_ID_MMCEIGR,
 
+    // A game started from the PC over UDPFS: the network driver, its UDP
+    // stack, and the module cdvdman takes sectors from.
+    OPL_MODULE_ID_UDPFS_SMAP,
+    OPL_MODULE_ID_UDPFS_MINISTACK,
+    OPL_MODULE_ID_UDPFS_FHI,
+
     OPL_MODULE_ID_COUNT
 };
 

@@ -53,4 +53,11 @@ void raNetPadMenuStart(void);
 void raNetPadMenuStop(void);
 u32 raNetPadMenuButtons(void);
 
+/* A launch from the PC ("RAL1 ..."), heard by the menu listener. Take
+   copies the line and returns 1 while one waits; Done drops it; Reply
+   sends the answer to the PC. */
+int raPcLaunchTake(char *line, int size);
+void raPcLaunchDone(void);
+void raPcLaunchReply(const char *text);
+
 #endif

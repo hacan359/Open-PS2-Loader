@@ -76,7 +76,7 @@ endif
 
 FRONTEND_OBJS = pad.o xparam.o fntsys.o renderman.o menusys.o OSDHistory.o system.o lang.o lang_internal.o config.o hdd.o dialogs.o \
 		dia.o ioman.o texcache.o themes.o supportbase.o bdmsupport.o ethsupport.o hddsupport.o zso.o lz4.o \
-		appsupport.o discsupport.o mmcesupport.o gui.o guigame.o vmc_groups.o textures.o opl.o atlas.o nbns.o httpclient.o gsm.o rawatch.o rahash.o md5.o ranet.o rabadge.o rapatch.o sound.o ps2cnf.o
+		appsupport.o discsupport.o mmcesupport.o gui.o guigame.o vmc_groups.o textures.o opl.o atlas.o nbns.o httpclient.o gsm.o rawatch.o rahash.o md5.o ranet.o rabadge.o rapatch.o pclaunch.o sound.o ps2cnf.o
 
 IOP_OBJS =	iomanx.o filexio.o ps2fs.o usbd.o bdmevent.o \
 		bdm.o bdmfs_fatfs.o usbmass_bd.o iLinkman.o IEEE1394_bd.o mx4sio_bd.o \
@@ -90,13 +90,16 @@ IOP_OBJS =	iomanx.o filexio.o ps2fs.o usbd.o bdmevent.o \
 
 # RetroAchievements telemetry module, loaded in-game after SMBINIT
 IOP_OBJS += raudp.o
+# A game read from the PC over UDPFS: the network chain and the telemetry
+# module built on its ministack
+IOP_OBJS += udpfs_smap.o udpfs_ministack.o udpfs_fhi.o raudp_ms.o
 # The same under POPS: written to POPS/ as MODULE_9.IRX at a PS1 launch
 IOP_OBJS += rapops.o
 
 EECORE_OBJS = ee_core.o ioprp.o util.o \
 		udnl.o imgdrv.o eesync.o \
 		bdm_cdvdman.o bdm_ata_cdvdman.o IOPRP_img.o smb_cdvdman.o \
-		hdd_cdvdman.o hdd_hdpro_cdvdman.o mmce_cdvdman.o cdvdfsv.o \
+		hdd_cdvdman.o hdd_hdpro_cdvdman.o mmce_cdvdman.o udpfs_cdvdman.o cdvdfsv.o \
 		ingame_smstcpip.o smap_ingame.o smbman.o smbinit.o
 
 PNG_ASSETS = load0 load1 load2 load3 load4 load5 load6 load7 usb usb_bd ilk_bd \
@@ -226,6 +229,12 @@ endif
 ifneq ($(RA_BUILD_KEY),)
   EE_CFLAGS += -DRA_BUILD_KEY=\"$(RA_BUILD_KEY)\"
 endif
+# The agent's version, sent with the proof. A flag is not a dependency:
+# run "make clean" when it changes.
+ifneq ($(RA_AGENT_VERSION),)
+  EE_CFLAGS += -DRA_AGENT_VERSION=\"$(RA_AGENT_VERSION)\"
+  export RA_AGENT_VERSION
+endif
 ifeq ($(RA_DEBUG),1)
   EE_CFLAGS += -DRA_DEBUG
 endif
@@ -351,6 +360,12 @@ clean:	download_lwNBD
 	$(MAKE) -C modules/debug/udptty-ingame clean
 	echo " -raudp"
 	$(MAKE) -C modules/network/raudp clean
+	$(MAKE) -C modules/network/raudp_ms clean
+	echo " -udpfs"
+	$(MAKE) -C modules/network/udpfs_smap clean
+	$(MAKE) -C modules/network/udpfs_ministack clean
+	$(MAKE) -C modules/network/udpfs_fhi clean
+	$(MAKE) -C modules/iopcore/cdvdman USE_UDPFS=1 clean
 	echo " -rapops"
 	$(MAKE) -C modules/network/rapops clean
 	$(MAKE) -C modules/network/rapull clean
@@ -479,6 +494,12 @@ modules/iopcore/cdvdman/mmce_cdvdman.irx: modules/iopcore/cdvdman
 	$(MAKE) $(CDVDMAN_PS2LOGO_FLAGS) $(CDVDMAN_DEBUG_FLAGS) USE_MMCE=1 USE_DEV9=1 -C $< all
 
 $(EE_ASM_DIR)mmce_cdvdman.c: modules/iopcore/cdvdman/mmce_cdvdman.irx | $(EE_ASM_DIR)
+	$(BIN2C) $< $@ $(*F)_irx
+
+modules/iopcore/cdvdman/udpfs_cdvdman.irx: modules/iopcore/cdvdman
+	$(MAKE) $(CDVDMAN_PS2LOGO_FLAGS) $(CDVDMAN_DEBUG_FLAGS) USE_UDPFS=1 -C $< all
+
+$(EE_ASM_DIR)udpfs_cdvdman.c: modules/iopcore/cdvdman/udpfs_cdvdman.irx | $(EE_ASM_DIR)
 	$(BIN2C) $< $@ $(*F)_irx
 
 modules/iopcore/cdvdman/smb_cdvdman.irx: modules/iopcore/cdvdman
@@ -688,6 +709,36 @@ modules/network/raudp/raudp.irx: $(RAUDP_DEPS) | modules/network/raudp
 
 $(EE_ASM_DIR)raudp.c: modules/network/raudp/raudp.irx | $(EE_ASM_DIR)
 	$(BIN2C) $< $@ raudp_irx
+
+# The same module on the UDPFS ministack
+modules/network/raudp_ms/raudp_ms.irx: $(RAUDP_DEPS) modules/network/raudp_ms/imports.lst \
+              modules/network/raudp_ms/Makefile | modules/network/raudp_ms
+	$(MAKE) -C modules/network/raudp_ms rebuild
+
+$(EE_ASM_DIR)raudp_ms.c: modules/network/raudp_ms/raudp_ms.irx | $(EE_ASM_DIR)
+	$(BIN2C) $< $@ raudp_ms_irx
+
+# A game read from the PC over UDPFS: driver, UDP stack, reader
+UDPFS_DEPS := $(wildcard modules/network/udpfs_*/src/*.c) $(wildcard modules/network/udpfs_*/src/*.h) \
+              $(wildcard modules/network/udpfs_*/include/*.h)
+
+modules/network/udpfs_smap/udpfs_smap.irx: $(UDPFS_DEPS) | modules/network/udpfs_smap
+	$(MAKE) -C modules/network/udpfs_smap
+
+modules/network/udpfs_ministack/udpfs_ministack.irx: $(UDPFS_DEPS) | modules/network/udpfs_ministack
+	$(MAKE) -C modules/network/udpfs_ministack
+
+modules/network/udpfs_fhi/udpfs_fhi.irx: $(UDPFS_DEPS) | modules/network/udpfs_fhi
+	$(MAKE) -C modules/network/udpfs_fhi
+
+$(EE_ASM_DIR)udpfs_smap.c: modules/network/udpfs_smap/udpfs_smap.irx | $(EE_ASM_DIR)
+	$(BIN2C) $< $@ udpfs_smap_irx
+
+$(EE_ASM_DIR)udpfs_ministack.c: modules/network/udpfs_ministack/udpfs_ministack.irx | $(EE_ASM_DIR)
+	$(BIN2C) $< $@ udpfs_ministack_irx
+
+$(EE_ASM_DIR)udpfs_fhi.c: modules/network/udpfs_fhi/udpfs_fhi.irx | $(EE_ASM_DIR)
+	$(BIN2C) $< $@ udpfs_fhi_irx
 
 # PS1 under POPS: the snapshot read from the IOP over the SIF
 RAPULL_DEPS := $(wildcard modules/network/rapull/*.c) $(wildcard modules/network/common/*.h) \

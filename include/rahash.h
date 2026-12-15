@@ -17,8 +17,9 @@ int raHashIsoDirect(const char *isopath, const char *startup, char *out33);
    executable. */
 unsigned int raHashLastCrc(void);
 
-/* The build's proof that it runs this game with these RA_MOD_* bits:
-   32 hex digits into out33, "" in a build without a key. */
+/* The build's proof that it runs this game with these RA_MOD_* bits
+   and is of this version: 32 hex digits into out33, "" in a build
+   without a key. */
 void raHashProof(const char *serial, const char *hash, int mods, char *out33);
 
 /* RA: the same hash, taken off the disc in the tray instead of an

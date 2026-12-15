@@ -563,6 +563,78 @@ static void diaRenderItem(int x, int y, struct UIItem *item, int selected, int h
     }
 }
 
+/// the height diaRenderItem reports for an item, without drawing it
+static int diaItemHeight(struct UIItem *item)
+{
+    int h = UI_SPACING_H;
+
+    if (!item->visible && item->type >= UI_LABEL)
+        return 0;
+    if (item->type == UI_SPACER)
+        h = 0;
+    else if (item->type == UI_COLOUR)
+        h = 17;
+    if (item->fixedHeight != 0) {
+        int newSize = item->fixedHeight < 0 ? item->fixedHeight * screenHeight / -100 : item->fixedHeight;
+        if (h < newSize)
+            h = newSize;
+    }
+    return h;
+}
+
+/// the row position of cur and the position past the last row, laid out from y0
+static void diaLayout(struct UIItem *ui, struct UIItem *cur, int y0, int *curY, int *endY)
+{
+    struct UIItem *rc;
+    int y = y0, hmax = 0, h;
+
+    *curY = y0;
+    for (rc = ui; rc->type != UI_TERMINATOR; rc++) {
+        if (diaShouldBreakLine(rc)) {
+            if (hmax > 0)
+                y += hmax + UI_SPACING_H;
+            hmax = 0;
+        }
+        if (rc == cur)
+            *curY = y;
+        h = diaItemHeight(rc);
+        hmax = (h > hmax) ? h : hmax;
+        if (diaShouldBreakLineAfter(rc)) {
+            if (hmax > 0)
+                y += hmax + UI_SPACING_H;
+            hmax = 0;
+        }
+    }
+    *endY = y + hmax;
+}
+
+/// how far a dialog taller than the screen is moved up to keep the selected row above the hints
+static int diaScrollOffset(struct UIItem *ui, struct UIItem *cur, int y0)
+{
+    static struct UIItem *lastUi;
+    static int offset;
+    int curY, endY, bottom = gTheme->usedHeight - 62 - 2 * UI_SPACING_H;
+
+    if (ui != lastUi) {
+        lastUi = ui;
+        offset = 0;
+    }
+    diaLayout(ui, cur, y0, &curY, &endY);
+    if (cur == NULL || endY <= bottom) {
+        offset = 0;
+        return 0;
+    }
+    if (curY - offset > bottom)
+        offset = curY - bottom;
+    if (curY - offset < y0)
+        offset = curY - y0;
+    if (endY - offset < bottom)
+        offset = endY - bottom;
+    if (offset < 0)
+        offset = 0;
+    return offset;
+}
+
 /// renders whole ui screen (for given dialog setup)
 void diaRenderUI(struct UIItem *ui, short inMenu, struct UIItem *cur, int haveFocus)
 {
@@ -570,10 +642,12 @@ void diaRenderUI(struct UIItem *ui, short inMenu, struct UIItem *cur, int haveFo
 
     int x0 = 20;
     int y0 = 20;
+    int bottom = gTheme->usedHeight - 62 - 2 * UI_SPACING_H;
+    int offset = diaScrollOffset(ui, cur, y0);
 
     // render all items
     struct UIItem *rc = ui;
-    int x = x0, y = y0, hmax = 0;
+    int x = x0, y = y0 - offset, hmax = 0;
 
     while (rc->type != UI_TERMINATOR) {
         int w = 0, h = 0;
@@ -587,7 +661,11 @@ void diaRenderUI(struct UIItem *ui, short inMenu, struct UIItem *cur, int haveFo
             hmax = 0;
         }
 
-        diaRenderItem(x, y, rc, rc == cur, haveFocus, &w, &h);
+        // rows moved out of the visible band are only measured
+        if (offset > 0 && (y < y0 || y > bottom))
+            h = diaItemHeight(rc);
+        else
+            diaRenderItem(x, y, rc, rc == cur, haveFocus, &w, &h);
 
         if (w > 0)
             x += w + UI_SPACING_V;

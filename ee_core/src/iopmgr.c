@@ -163,7 +163,7 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
             LoadOPLModule(OPL_MODULE_ID_SMSUTILS, 0, 0, NULL);
         }
 
-        if (config->GameMode != ETH_MODE) {
+        if (config->GameMode != ETH_MODE && config->GameMode != UDPFS_MODE) {
             LoadOPLModule(OPL_MODULE_ID_SMSTCPIP, 0, 0, NULL);
             LoadOPLModule(OPL_MODULE_ID_SMAP, 0, g_ipconfig_len, g_ipconfig);
         }
@@ -201,6 +201,19 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
         case MMCE_MODE:
             LoadOPLModule(OPL_MODULE_ID_MMCEDRV, 0, 0, NULL);
             break;
+        case UDPFS_MODE: {
+            /* The network driver, the UDP stack with the console's own
+               address, and the reader. Each needs the one before it;
+               dev9 comes from cdvdman. */
+            char ipArg[3 + sizeof(config->g_ps2_ip)];
+
+            _strcpy(ipArg, "ip=");
+            _strcpy(&ipArg[3], config->g_ps2_ip);
+            if (LoadOPLModule(OPL_MODULE_ID_UDPFS_SMAP, 0, 0, NULL) > 0 &&
+                LoadOPLModule(OPL_MODULE_ID_UDPFS_MINISTACK, 0, strlen(ipArg) + 1, ipArg) > 0)
+                LoadOPLModule(OPL_MODULE_ID_UDPFS_FHI, 0, 0, NULL);
+            break;
+        }
     };
 
     /* RetroAchievements telemetry module, loaded last because it imports

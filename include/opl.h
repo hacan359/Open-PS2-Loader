@@ -141,6 +141,7 @@ extern int gRABadgeSuffix;
 /* RA: the gamepad of the PC client presses buttons in the menu and in
    games; experimental, off unless the user turns it on */
 extern int gRANetPad;
+extern int gRAPcGames;
 /* RA: the data cache is written back before every snapshot; off by
    default */
 extern int gRAFlush;

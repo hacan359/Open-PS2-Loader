@@ -30,6 +30,12 @@ anywhere, and the loader still behaves like the OPL you know.
   the PC over the same link.
 - **The disc in the tray as a source**, checked and launched from OPL's
   main menu, with the same telemetry as an image on a stick.
+- **Games from the PC, experimental**: the xeRAbora client holds a disc
+  image open and starts it, and sends it to the console over UDPFS with
+  the same telemetry. Off by default. Uses code from
+  [Neutrino](https://github.com/rickgaiser/neutrino) and
+  [RiptOPL](https://github.com/NathanNeurotic/RiptOPL); thanks to both
+  projects.
 
 Softcore only, and an alpha: read the
 [limits](https://hacan359.github.io/xerabora/#limits) before you try.
