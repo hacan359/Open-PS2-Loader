@@ -51,6 +51,28 @@ IOP_CFLAGS += -DDEV9_DEBUG
 endif
 endif
 
+# A game read from the PC over UDPFS: udpfs_fhi, loaded by the EE core after the reset, imports dev9
+# from this cdvdman and reads the ISO by the server handle the PC client holds open.
+ifeq ($(USE_UDPFS),1)
+IOP_BIN  = udpfs_cdvdman.irx
+IOP_OBJS_DIR = obj.udpfs/
+IOP_OBJS += device-udpfs.o
+IOP_CFLAGS += -DUDPFS_DRIVER
+USE_DEV9 = 1
+endif
+
+ifeq ($(USE_MMCE),1)
+IOP_BIN  = mmce_cdvdman.irx
+IOP_OBJS_DIR = obj.mmce/
+IOP_OBJS += device-mmce.o
+IOP_CFLAGS += -DMMCE_DRIVER
+ifeq ($(IOPCORE_DEBUG),1)
+USE_DEV9 = 1
+
+
+endif
+endif
+
 IOP_INCS += -I../common
 
 ifeq ($(IOPCORE_DEBUG),1)

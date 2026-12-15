@@ -1,0 +1,11 @@
+// cdvdman finds this table by its library name and calls by index: [4] read, [5] connected.
+DECLARE_EXPORT_TABLE(udpfsfhi, 1, 1)
+	DECLARE_EXPORT(_start)
+	DECLARE_EXPORT(_retonly)
+	DECLARE_EXPORT(_retonly)
+	DECLARE_EXPORT(_retonly)
+	DECLARE_EXPORT(udpfs_fhi_read)
+	DECLARE_EXPORT(udpfs_fhi_connected)
+END_EXPORT_TABLE
+
+void _retonly() {}

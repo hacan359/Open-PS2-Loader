@@ -1,0 +1,11 @@
+Reader of a disc image over UDPFS for the in-game cdvdman.
+
+From Neutrino (https://github.com/rickgaiser/neutrino), iop/udpfs (udpfs_fhi.c, udpfs_core.c,
+udprdma.c and their headers), commit 06188cce7cd07d2a158cb4b2646c5719fc16a565, by way of RiptOPL
+(https://github.com/NathanNeurotic/RiptOPL). Academic Free License 3.0.
+
+Load order after the game's IOP reset: udpfs_smap, udpfs_ministack (ip=), udpfs_fhi.
+
+Changes: the image handle is a call argument; the export library is "udpfsfhi" with [4] read and
+[5] connected; a thread finds the server again when the session is down; udpfs_core.c keeps only
+the block read.

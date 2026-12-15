@@ -88,6 +88,21 @@ struct cdvdman_settings_bdm
     bd_fragment_t frags[BDM_MAX_FRAGS];
 } __attribute__((packed));
 
+struct cdvdman_settings_mmce
+{
+    struct cdvdman_settings_common common;
+    int port;
+    int iso_fd;
+    //vmc_id is in mcemu struct
+} __attribute__((packed));
+
+// A game started from the PC over UDPFS: the server's handle of the ISO the PC client holds open.
+struct cdvdman_settings_udpfs
+{
+    struct cdvdman_settings_common common;
+    int iso_handle;
+} __attribute__((packed));
+
 #define CDVDMAN_SETTINGS_DEFAULT_COMMON                    \
     {                                                      \
         0x68, 0x68, 0x1234, 0x39393939, "DSKID", 16, 8, 16 \

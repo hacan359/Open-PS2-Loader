@@ -10,7 +10,6 @@
 #include "include/ioman.h"
 #include "include/system.h"
 #include "include/extern_irx.h"
-#include "include/cheatman.h"
 #include "modules/iopcore/common/cdvd_config.h"
 
 #define NEWLIB_PORT_AWARE
@@ -36,7 +35,6 @@ static struct ip4_addr lastGW;
 static item_list_t ethGameList;
 static int ethWaitValidNetIFLinkState(void);
 static int ethWaitValidDHCPState(void);
-static int ethGetNetIFLinkStatus(void);
 static int ethApplyNetIFConfig(void);
 static int ethApplyIPConfig(void);
 static int ethReadNetConfig(void);
@@ -163,6 +161,14 @@ static void EthStatusCheckCb(s32 alarm_id, u16 time, void *common)
     iSignalSema(*(int *)common);
 }
 
+/* Seconds to wait for a link and for an address. */
+static int ethWaitSeconds = 30;
+
+void ethSetWaitSeconds(int seconds)
+{
+    ethWaitSeconds = seconds;
+}
+
 static int WaitValidNetState(int (*checkingFunction)(void))
 {
     int SemaID, retry_cycles;
@@ -179,8 +185,7 @@ static int WaitValidNetState(int (*checkingFunction)(void))
         SetAlarm(1000 * rmGetHsync(), &EthStatusCheckCb, &SemaID);
         WaitSema(SemaID);
 
-        if (retry_cycles >= 30) // 30s = 30*1000ms
-        {
+        if (retry_cycles >= ethWaitSeconds) {
             DeleteSema(SemaID);
             return -1;
         }
@@ -574,7 +579,6 @@ static void ethLaunchGame(item_list_t *itemList, int id, config_set_t *configSet
 {
     int i, compatmask;
     int EnablePS2Logo = 0;
-    int result;
     char filename[32], partname[256];
     base_game_info_t *game = &ethGames[id];
     struct cdvdman_settings_smb *settings;
@@ -637,15 +641,7 @@ static void ethLaunchGame(item_list_t *itemList, int id, config_set_t *configSet
 
     compatmask = sbPrepare(game, configSet, size_smb_cdvdman_irx, smb_cdvdman_irx, &i);
 
-    if ((result = sbLoadCheats(ethPrefix, game->startup)) < 0) {
-        switch (result) {
-            case -ENOENT:
-                guiWarning(_l(_STR_NO_CHEATS_FOUND), 10);
-                break;
-            default:
-                guiWarning(_l(_STR_ERR_CHEATS_LOAD_FAILED), 10);
-        }
-    }
+    sbLoadWatchList(ethPrefix, game->startup); /* RA: watch list */
 
     settings = (struct cdvdman_settings_smb *)((u8 *)(&smb_cdvdman_irx) + i);
 
@@ -867,7 +863,9 @@ static int ethApplyNetIFConfig(void)
     return result;
 }
 
-static int ethGetNetIFLinkStatus(void)
+/* RA: not static, raLaunchNetworkUp asks whether the cable is in before
+   it lets a telemetry launch through. */
+int ethGetNetIFLinkStatus(void)
 {
     return (NetManIoctl(NETMAN_NETIF_IOCTL_GET_LINK_STATUS, NULL, 0, NULL, 0) == NETMAN_NETIF_ETH_LINK_STATE_UP);
 }
