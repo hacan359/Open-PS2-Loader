@@ -153,7 +153,9 @@ static u8 ra_dst_mac[6];
 #define RA_HDR_LEN   (RA_ETH_HLEN + RA_IP_HLEN + RA_UDP_HLEN)
 #define RA_FRAME_LEN (RA_HDR_LEN + RA_PAYLOAD)
 
-static u8 ra_frame[RA_FRAME_LEN] __attribute__((aligned(16)));
+/* Four bytes more than the frame: the drivers copy whole words to the
+   FIFO and load up to three bytes past its end. */
+static u8 ra_frame[RA_FRAME_LEN + 4] __attribute__((aligned(16)));
 static u8 *ra_payload = &ra_frame[RA_HDR_LEN];
 
 /* Looking for the PC while a game runs. Off on a share: both roads to
@@ -600,7 +602,7 @@ static int ra_tx(u8 *frame, int len)
    the telemetry frame, lengths and checksum redone. */
 #define RA_CTL_MAX 128
 
-static u8 ra_ctl_frame[RA_HDR_LEN + RA_CTL_MAX] __attribute__((aligned(16)));
+static u8 ra_ctl_frame[RA_HDR_LEN + RA_CTL_MAX + 4] __attribute__((aligned(16)));
 
 static void ra_ctl_send(const char *msg, int len)
 {

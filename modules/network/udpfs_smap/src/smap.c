@@ -122,6 +122,19 @@ static inline void RestartAutoNegotiation(volatile u8 *emac3_regbase, u16 bmsr)
     _smap_write_phy(emac3_regbase, SMAP_DsPHYTER_BMCR, SMAP_PHY_BMCR_ANEN | SMAP_PHY_BMCR_RSAN);
 }
 
+/* Whether the PHY holds a link that auto-negotiation has completed. BMSR
+   is read twice: its link bit keeps a past drop until the first read. */
+static int LinkIsNegotiated(volatile u8 *emac3_regbase)
+{
+    u16 bmsr;
+
+    _smap_read_phy(emac3_regbase, SMAP_DsPHYTER_BMSR);
+    bmsr = _smap_read_phy(emac3_regbase, SMAP_DsPHYTER_BMSR);
+
+    return (bmsr & (SMAP_PHY_BMSR_LINK | SMAP_PHY_BMSR_ANCP)) == (SMAP_PHY_BMSR_LINK | SMAP_PHY_BMSR_ANCP) &&
+           (_smap_read_phy(emac3_regbase, SMAP_DsPHYTER_BMCR) & SMAP_PHY_BMCR_ANEN) != 0;
+}
+
 static int InitPHY(struct SmapDriverData *SmapDrivPrivData)
 {
     int i, result;
@@ -131,6 +144,16 @@ static int InitPHY(struct SmapDriverData *SmapDrivPrivData)
     volatile u8 *emac3_regbase;
 
     LinkSpeed100M = 0;
+
+    /* OPL change: a link negotiated by the driver that ran before this one
+       is used as it is, without a PHY reset and a new negotiation. */
+    if (EnableAutoNegotiation && LinkIsNegotiated(SmapDrivPrivData->emac3_regbase)) {
+        for (i = 0; i < 6; i++)
+            RegDump[i] = _smap_read_phy(SmapDrivPrivData->emac3_regbase, i);
+        SmapDrivPrivData->LinkStatus = 1;
+        goto LinkReady;
+    }
+
     if (EnableVerboseOutput != 0)
         M_DEBUG("smap: Resetting PHY\n");
 
@@ -320,6 +343,7 @@ static int InitPHY(struct SmapDriverData *SmapDrivPrivData)
         }
     }
 
+LinkReady:
     /* Determine what was negotiated for. */
     FlowControlEnabled = 0;
     if (RegDump[SMAP_DsPHYTER_BMCR] & SMAP_PHY_BMCR_ANEN) {
