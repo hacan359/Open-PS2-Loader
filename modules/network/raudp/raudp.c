@@ -174,6 +174,8 @@ static char ra_game_id[16] = {0};
    empty when the list carries none. */
 static char ra_game_hash[RA_HASH_LEN + 1] = {0};
 static char ra_game_mods[3] = "00";
+/* The start marks as ee_core wrote them, hex; empty without them. */
+static char ra_start_marks[RA_MARKS * 8 + 1] = {0};
 static char ra_game_proof[RA_HASH_LEN + 1] = {0};
 #define RA_VERSION_MAX 24
 static const char ra_version[] = RA_AGENT_VERSION;
@@ -1400,6 +1402,26 @@ static void ra_identify(void)
     ra_ctl_send(msg, n);
 }
 
+/* Every second beside "RAI1": "RAT1 <marks>", the EE Count register at
+   each RA_MARK_* step of the start, eight hex digits a step. */
+static void ra_send_marks(void)
+{
+    char msg[5 + RA_MARKS * 8];
+    int n = 0, i;
+
+    if (ra_start_marks[0] == '\0')
+        return;
+
+    msg[n++] = 'R';
+    msg[n++] = 'A';
+    msg[n++] = 'T';
+    msg[n++] = '1';
+    msg[n++] = ' ';
+    for (i = 0; i < RA_MARKS * 8; i++)
+        msg[n++] = ra_start_marks[i];
+    ra_ctl_send(msg, n);
+}
+
 static int ra_start_thread(void (*entry)(void *), int priority)
 {
     iop_thread_t thread;
@@ -1483,8 +1505,10 @@ static void ra_thread(void *arg)
         }
         if (ra_pad_ttl > 0)
             ra_pad_ttl--;
-        if (iter % RA_KEEPALIVE_TICKS == 0)
+        if (iter % RA_KEEPALIVE_TICKS == 0) {
             ra_identify();
+            ra_send_marks();
+        }
         if (++iter % RA_HEARTBEAT_TICKS == 0)
             ra_heartbeat();
         DelayThread(RA_POLL_US);
@@ -1538,6 +1562,13 @@ int _start(int argc, char *argv[])
                 zeros += ra_game_proof[i] == '0';
             }
             ra_game_proof[zeros == RA_HASH_LEN ? 0 : RA_HASH_LEN] = '\0';
+        }
+        if (len >= RA_ARG_MARKS + RA_MARKS * 8 && argv[1][RA_ARG_MARKS - 1] == ',') {
+            int i;
+
+            for (i = 0; i < RA_MARKS * 8; i++)
+                ra_start_marks[i] = argv[1][RA_ARG_MARKS + i];
+            ra_start_marks[i] = '\0';
         }
         if (len >= RA_ARG_ID + 1 && argv[1][RA_ARG_ID - 1] == ',') {
             int i;

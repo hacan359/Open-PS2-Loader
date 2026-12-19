@@ -90,6 +90,18 @@ struct ra_event
 #define RA_MOD_PATCHES 0x01 /* memory patches */
 #define RA_MOD_GSM     0x02 /* a forced video mode */
 
+/* Steps of a game's start that ee_core stamps with the EE Count
+   register. The last two belong to the latest IOP reboot. */
+#define RA_MARK_BEGIN    0 /* the ELF load begins */
+#define RA_MARK_IOP      1 /* the IOP carries our modules */
+#define RA_MARK_WIPED    2 /* user memory wiped */
+#define RA_MARK_ELF      3 /* the ELF is in memory */
+#define RA_MARK_ENTER    4 /* control goes to the ELF */
+#define RA_MARK_RESET    5 /* the game requests an IOP reset */
+#define RA_MARK_REBOOTED 6 /* the IOP is back */
+#define RA_MARK_MODULES  7 /* our modules are loaded */
+#define RA_MARKS         8
+
 /* The load argument ee_core hands raudp as argv[1], comma separated:
      RA_ARG_SNAP   eight hex digits, the snapshot buffer in IOP RAM
      RA_ARG_EVENT  eight hex digits, the event buffer in EE RAM
@@ -102,6 +114,8 @@ struct ra_event
      RA_ARG_MODS   two hex digits, RA_MOD_* bits
      RA_ARG_PROOF  RA_HASH_LEN characters, the build's proof; all '0'
                    without one
+     RA_ARG_MARKS  RA_MARKS times eight hex digits, the EE Count
+                   register at each RA_MARK_* step of the start
      RA_ARG_ID     the game's serial, up to RA_ARG_ID_MAX characters
    argv[2] to argv[4] are SMAP's ipconfig strings: own IP, netmask,
    gateway. Both sides build and parse the argument by these offsets. */
@@ -112,7 +126,8 @@ struct ra_event
 #define RA_ARG_HASH   29
 #define RA_ARG_MODS   62
 #define RA_ARG_PROOF  65
-#define RA_ARG_ID     98
+#define RA_ARG_MARKS  98
+#define RA_ARG_ID     163
 #define RA_ARG_ID_MAX 15
 #define RA_ARG_MAX    (RA_ARG_ID + RA_ARG_ID_MAX) /* characters before the terminator */
 

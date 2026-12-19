@@ -40,10 +40,28 @@ static void ra_hex32(unsigned int v, char *out)
     out[8] = '\0';
 }
 
+/* 1 after a reset that loaded only our modules, 0 once the game's IOPRP
+   image went in. */
+static int iop_has_our_modules = 0;
+
+static u32 ra_marks[RA_MARKS];
+
+/* Stores the EE Count register as the time of one start step. */
+void ra_mark(int step)
+{
+    u32 count;
+
+    __asm__ volatile("mfc0 %0, $9"
+                     : "=r"(count));
+    ra_marks[step] = count;
+}
+
 static int imgdrv_offset_ioprpimg = 0;
 static int imgdrv_offset_ioprpsiz = 0;
 
-static void ResetIopSpecial(const char *args, unsigned int arglen)
+/* Returns 0 with the IOP untouched when its heap has no room for our image
+   or for imgdrv. */
+static int ResetIopSpecial(const char *args, unsigned int arglen)
 {
     USE_LOCAL_EECORE_CONFIG;
     int i;
@@ -68,6 +86,8 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
 
     length_rounded = (size_IOPRP_img + 0xF) & ~0xF;
     pIOP_buffer = SifAllocIopHeap(length_rounded);
+    if (pIOP_buffer == NULL)
+        return 0;
 
     CopyToIop(IOPRP_img, length_rounded, pIOP_buffer);
 
@@ -85,7 +105,8 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
     *(void **)(UNCACHED_SEG(&((unsigned char *)imgdrv_irx)[imgdrv_offset_ioprpimg])) = pIOP_buffer;
     *(u32 *)(UNCACHED_SEG(&((unsigned char *)imgdrv_irx)[imgdrv_offset_ioprpsiz])) = size_IOPRP_img;
 
-    LoadMemModule(0, imgdrv_irx, size_imgdrv_irx, 0, NULL);
+    if (LoadMemModule(0, imgdrv_irx, size_imgdrv_irx, 0, NULL) < 1)
+        return 0;
 
     DIntr();
     ee_kmode_enter();
@@ -111,6 +132,8 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
     while (!SifIopSync()) {
         ;
     }
+
+    ra_mark(RA_MARK_REBOOTED);
 
     SifInitRpc(0);
     SifInitIopHeap();
@@ -234,6 +257,8 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
             char args[RA_ARG_MAX + 1 + IPCONFIG_MAX_LEN];
             int k, n;
 
+            ra_mark(RA_MARK_MODULES);
+
             ra_snap_iop = (unsigned int)snap;
             ra_hex32(ra_snap_iop, &args[RA_ARG_SNAP]);
             args[RA_ARG_EVENT - 1] = ',';
@@ -261,6 +286,9 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
             for (n = 0; n < RA_HASH_LEN; n++)
                 args[RA_ARG_PROOF + n] = config->raProof[0] != '\0' ? config->raProof[n] : '0';
 
+            args[RA_ARG_MARKS - 1] = ',';
+            for (n = 0; n < RA_MARKS; n++)
+                ra_hex32(ra_marks[n], &args[RA_ARG_MARKS + n * 8]);
             args[RA_ARG_ID - 1] = ',';
             for (n = 0; n < RA_ARG_ID_MAX && config->GameID[n] != '\0'; n++)
                 args[RA_ARG_ID + n] = config->GameID[n];
@@ -276,6 +304,8 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
             LoadOPLModule(OPL_MODULE_ID_RAUDP, 0, 0, NULL);
         }
     }
+
+    return 1;
 }
 
 /*----------------------------------------------------------------*/
@@ -284,6 +314,8 @@ static void ResetIopSpecial(const char *args, unsigned int arglen)
 int New_Reset_Iop(const char *arg, int arglen)
 {
     USE_LOCAL_EECORE_CONFIG;
+    int done = 0;
+
     DPRINTF("New_Reset_Iop start!\n");
     if (EnableDebug)
         DBGCOL(0xFF00FF, IOPMGR, "New_Reset_Iop()");
@@ -298,28 +330,38 @@ int New_Reset_Iop(const char *arg, int arglen)
        rebooted IOP puts at the old address. */
     ra_snap_iop = 0;
 
-    // Reseting IOP.
-    while (!Reset_Iop("", 0)) {
-        ;
-    }
-    while (!SifIopSync()) {
-        ;
+    /* The short way keeps the IOP as it is: the menu's for an ELF load,
+       the ELF load's for a game's reset. It needs room in the IOP heap. */
+    if (arglen <= 0 || iop_has_our_modules) {
+        SifInitIopHeap();
+        LoadFileInit();
+        done = arglen > 0 ? ResetIopSpecial(&arg[10], arglen - 10) : ResetIopSpecial(NULL, 0);
+        if (!done)
+            LoadFileExit();
     }
 
-    SifInitRpc(0);
-    SifInitIopHeap();
-    LoadFileInit();
-    sbv_patch_enable_lmb();
+    /* The full way: a reboot to the base state, our modules, then the
+       game's IOPRP image when there is one. */
+    if (!done) {
+        while (!Reset_Iop("", 0)) {
+            ;
+        }
+        while (!SifIopSync()) {
+            ;
+        }
 
-    ResetIopSpecial(NULL, 0);
+        SifInitRpc(0);
+        SifInitIopHeap();
+        LoadFileInit();
+        sbv_patch_enable_lmb();
+
+        ResetIopSpecial(NULL, 0);
+        if (arglen > 0)
+            ResetIopSpecial(&arg[10], arglen - 10);
+    }
     if (EnableDebug)
-        DBGCOL(0x00A5FF, IOPMGR, "ResetIopSpecial (without args) finished!");
-
-    if (arglen > 0) {
-        ResetIopSpecial(&arg[10], arglen - 10);
-        if (EnableDebug)
-            DBGCOL(0x00FFFF, IOPMGR, "ResetIopSpecial (with args) finished!");
-    }
+        DBGCOL(0x00FFFF, IOPMGR, "ResetIopSpecial finished!");
+    iop_has_our_modules = arglen <= 0;
 
     if (iop_reboot_count >= 2) {
 #ifdef PADEMU
