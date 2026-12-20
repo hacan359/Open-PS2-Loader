@@ -16,6 +16,7 @@
 #include "padhook.h"
 #include "syshook.h"
 #include "coreconfig.h"
+#include "../../modules/network/common/ra_snap.h"
 
 #include <syscallnr.h>
 #include <ee_regs.h>
@@ -45,12 +46,16 @@ void (*Old_GetOsdConfigParam)(ConfigParam *osdconfig);
 u32 New_SifSetDma(SifDmaTransfer_t *sdd, s32 len)
 {
     // Hook padOpen function to install In Game Reset
-    if (!(g_compat_mask & COMPAT_MODE_6) && padOpen_hooked == 0) {
+    if (g_compat_mask & COMPAT_MODE_6) {
+        Install_RA_Vblank();
+    } else if (padOpen_hooked == 0) {
         Install_IGR();
         padOpen_hooked = Install_PadOpen_Hook(0x00100000, 0x01ff0000, PADOPEN_HOOK);
     }
 
     struct _iop_reset_pkt *reset_pkt = (struct _iop_reset_pkt *)sdd->src;
+
+    ra_mark(RA_MARK_RESET);
 
     disable_padOpen_hook = 1;
 
@@ -69,6 +74,7 @@ void sysLoadElf(char *filename, int argc, char **argv)
     int r;
     t_ExecData elf;
 
+    ra_mark(RA_MARK_BEGIN);
     SifInitRpc(0);
 
     DPRINTF("t_loadElf()\n");
@@ -78,6 +84,7 @@ void sysLoadElf(char *filename, int argc, char **argv)
     set_reg_disabled = 0;
     New_Reset_Iop(NULL, 0);
     set_reg_disabled = 1;
+    ra_mark(RA_MARK_IOP);
 
     iop_reboot_count = 1;
 
@@ -97,11 +104,13 @@ void sysLoadElf(char *filename, int argc, char **argv)
     // WipeUserMemory((void *)ModStorageEnd, (void *)GetMemorySize());
 
     FlushCache(0);
+    ra_mark(RA_MARK_WIPED);
 
     DPRINTF(" done\n");
 
     DPRINTF("t_loadElf: loading elf...");
     r = LoadElf(filename, &elf);
+    ra_mark(RA_MARK_ELF);
 
     if (!r) {
         DPRINTF(" done\n");
@@ -121,6 +130,7 @@ void sysLoadElf(char *filename, int argc, char **argv)
 
         disable_padOpen_hook = 0;
 
+        ra_mark(RA_MARK_ENTER);
         DPRINTF("t_loadElf: executing...\n");
         CleanExecPS2((void *)elf.epc, (void *)elf.gp, argc, argv);
     }

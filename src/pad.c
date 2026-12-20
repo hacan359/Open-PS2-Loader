@@ -7,6 +7,7 @@
 #include "include/opl.h"
 #include "include/pad.h"
 #include "include/ioman.h"
+#include "include/ranet.h"
 #include <libpad.h>
 #include <timer.h>
 #include <time.h>
@@ -340,6 +341,9 @@ int readPads()
     for (i = 0; i < pad_count; ++i) {
         rslt |= readPad(&pad_data[i]);
     }
+
+    /* The network gamepad presses the same buttons. */
+    paddata |= raNetPadMenuButtons();
 
     for (i = 0; i < 16; ++i) {
         if (getKeyPressed(i + 1))

@@ -1,0 +1,9 @@
+ARP, IP and UDP for the UDPFS chain. The console's address comes in the ip= load argument.
+
+From Neutrino (https://github.com/rickgaiser/neutrino), iop/ministack, commit
+06188cce7cd07d2a158cb4b2646c5719fc16a565, by way of RiptOPL
+(https://github.com/NathanNeurotic/RiptOPL). Academic Free License 3.0.
+
+Changes: built with the PS2SDK sample Makefiles; a broadcast from a bound socket is preceded by an
+ARP request for the console's own address; an ARP packet from the console's own address is not
+cached; a datagram for a port nobody bound is dropped; the udptty console output is left out.

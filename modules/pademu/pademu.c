@@ -33,6 +33,18 @@
 #define PAD_SET_RUMBLE ds34usb_set_rumble
 #define PAD_SET_MODE   ds34usb_set_mode
 
+#elif defined(NET)
+
+#include "netpad.h"
+
+#define PAD_INIT            netpad_init
+#define PAD_GET_STATUS      netpad_get_status
+#define PAD_RESET           netpad_reset
+#define PAD_GET_DATA        netpad_get_data
+#define PAD_SET_RUMBLE      netpad_set_rumble
+#define PAD_SET_MODE        netpad_set_mode
+#define PAD_GET_MODEL(port) 3
+
 #else
 #error "must define mode"
 #endif
@@ -87,6 +99,7 @@ void InstallSio2manHook(void *exp, int ver);
 
 void pademu_hookSio2man(sio2_transfer_data_t *td, Sio2McProc sio2proc);
 void pademu_setup(u8 ports, u8 vib);
+static void pademu_reset_port(int port);
 void pademu(sio2_transfer_data_t *td);
 void pademu_cmd(int port, u8 *in, u8 *out, u8 out_size);
 
@@ -218,9 +231,32 @@ void hookSio2man51(sio2_transfer_data_t *sd)
     pademu_hookSio2man(sd, pSio2man51);
 }
 
+#ifdef NET
+/* Gives the configured ports to the network pad while a PC drives one
+   and back to the real pads when it is gone. A port taken over starts
+   from a pad's power-on state. */
+static void pademu_net_route(void)
+{
+    int on = netpad_attached();
+    int i;
+
+    for (i = 0; i < MAX_PORTS; i++) {
+        u8 want = on && ((pad_enable >> i) & 1);
+
+        if (want && !pad[i].enabled)
+            pademu_reset_port(i);
+        pad[i].enabled = want;
+    }
+}
+#endif
+
 void pademu_hookSio2man(sio2_transfer_data_t *td, Sio2McProc sio2proc)
 {
     register u32 ctrl, port1, port2;
+
+#ifdef NET
+    pademu_net_route();
+#endif
 
     ctrl = td->regdata[0];
     port1 = td->regdata[0] & 0x03;
@@ -279,27 +315,33 @@ void pademu_hookSio2man(sio2_transfer_data_t *td, Sio2McProc sio2proc)
     sio2proc(td);
 }
 
+/* Puts one port's pad back into its power-on state. */
+static void pademu_reset_port(int port)
+{
+    pad[port].mode = 0;
+    pad[port].mode_p = 0;
+    pad[port].mode_id = DIGITAL_MODE;
+    pad[port].mode_cfg = 0;
+    pad[port].mode_lock = 0;
+
+    pad[port].mask[0] = 0xFF;
+    pad[port].mask[1] = 0xFF;
+    pad[port].mask[2] = 0x03;
+    pad[port].mask[3] = 0x00;
+
+    pad[port].lrum = 2;
+    pad[port].rrum = 2;
+}
+
 void pademu_setup(u8 ports, u8 vib)
 {
     u8 i;
 
     for (i = 0; i < MAX_PORTS; i++) {
-        pad[i].mode = 0;
-        pad[i].mode_p = 0;
-        pad[i].mode_id = DIGITAL_MODE;
-        pad[i].mode_cfg = 0;
-        pad[i].mode_lock = 0;
+        pademu_reset_port(i);
 
         pad[i].enabled = ((ports >> i) & 1);
         pad[i].vibration = ((vib >> i) & 1);
-
-        pad[i].mask[0] = 0xFF;
-        pad[i].mask[1] = 0xFF;
-        pad[i].mask[2] = 0x03;
-        pad[i].mask[3] = 0x00;
-
-        pad[i].lrum = 2;
-        pad[i].rrum = 2;
     }
 }
 

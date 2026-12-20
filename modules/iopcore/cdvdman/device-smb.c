@@ -138,9 +138,19 @@ int DeviceReadSectors(u64 lsn, void *buffer, unsigned int sectors)
             } else
                 esc_flag = 1;
 
-            if (smb_ReadCD(offslsn, sectors_to_read, &p[r], i) <= 0) {
-                rv = SCECdErREAD;
-                break;
+            {
+                /* A request that ends at the end of the file returns fewer
+                   bytes: the last sector is padded with zeros. Fewer
+                   than that is an error. */
+                int want = (int)(sectors_to_read * 2048);
+                int got = smb_ReadCD(offslsn, sectors_to_read, &p[r], i);
+
+                if (got < 0 || got <= want - 2048) {
+                    rv = SCECdErREAD;
+                    break;
+                }
+                if (got < want)
+                    memset(&p[r + got], 0, want - got);
             }
 
             r += sectors_to_read * 2048;
