@@ -82,6 +82,7 @@ static u32 *rp_node_val;  /* per node: the value read last frame */
 static u8 rp_chain[32] __attribute__((aligned(16)));
 
 static u32 rp_seq, rp_frames, rp_fail;
+static u32 rp_rpc_fail;
 
 static u32 rp_hex_at(const char *s, int off, int len)
 {
@@ -118,7 +119,11 @@ static int rp_read(u32 addr, void *dest, u32 len)
 {
     SifRpcReceiveData_t rd;
 
-    return sceSifGetOtherData(&rd, (void *)(PS1_RAM_EE + addr), dest, (int)len, 0);
+    if (sceSifGetOtherData(&rd, (void *)(PS1_RAM_EE + addr), dest, (int)len, 0) != 0) {
+        rp_rpc_fail++;
+        return -1;
+    }
+    return 0;
 }
 
 /* Marks the 16-byte chunks the list touches in a bitmap, then walks
@@ -189,9 +194,10 @@ static int rp_setup(void)
 
     if (!ok || rp_stage_len > RP_STAGE_MAX || rp_stage_len == 0)
         return 0;
-    rp_stage = AllocSysMemory(ALLOC_FIRST, rp_stage_len, NULL);
+    rp_stage = AllocSysMemory(ALLOC_FIRST, rp_stage_len + RP_CHUNK, NULL);
     if (rp_stage == NULL)
         return 0;
+    rp_stage = (u8 *)(((u32)rp_stage + RP_CHUNK - 1) & ~(RP_CHUNK - 1));
 
     /* windows come out in address order: a binary search per entry */
     for (i = 0; i < rp_count; i++) {
@@ -256,7 +262,7 @@ static void rp_frame_values(int read)
     s->seq = rp_seq;
     s->frames = rp_frames;
     s->dma_skip = rp_fail; /* the client shows this one as "skipped by console" */
-    s->dma_fail = 0;
+    s->dma_fail = rp_rpc_fail;
     s->count = rp_count;
     s->bytes = rp_bytes + rp_node_count * RA_NODE_PAIR_BYTES;
     for (i = 0; i < sizeof(s->game_id); i++)

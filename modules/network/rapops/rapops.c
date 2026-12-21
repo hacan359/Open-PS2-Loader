@@ -102,12 +102,14 @@ int _start(int argc, char *argv[])
     if (g_cfg.ipcfg_len <= 0 || g_cfg.ipcfg_len > RAPOPS_IPCFG_MAX)
         return MODULE_NO_RESIDENT_END; /* not written by OPL */
 
-    /* TODO: POPS may bring its own DEV9; whether ours then fails to load
-       or replaces it is not known. SMAP needs either one. */
+    /* POPS may already bring DEV9/SMSUTILS/SMSTCPIP after its IOP reset.
+       A duplicate load failure means the existing module is still the
+       usable provider; do not turn it into a fatal network startup. */
     start_buffer(rp_dev9, 0, NULL);
     start_buffer(rp_smsutils, 0, NULL);
     start_buffer(rp_smstcpip, 0, NULL);
-    start_buffer(rp_smap, g_cfg.ipcfg_len, g_cfg.ipcfg);
+    if (start_buffer(rp_smap, g_cfg.ipcfg_len, g_cfg.ipcfg) < 0)
+        return MODULE_NO_RESIDENT_END;
 
     snap = AllocSysMemory(ALLOC_FIRST, RA_SNAP_TOTAL, NULL);
     if (snap == NULL)
@@ -142,7 +144,8 @@ int _start(int argc, char *argv[])
         args[n + i] = g_cfg.ipcfg[i];
     n += i;
 
-    start_buffer(rp_raudp, n, args);
+    if (start_buffer(rp_raudp, n, args) < 0)
+        return MODULE_NO_RESIDENT_END;
     start_rapull(snap);
 
     /* the started modules live in their own memory; this frees the blobs */
