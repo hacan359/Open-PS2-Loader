@@ -33,6 +33,7 @@ struct cdvdman_settings_common
     u8 zso_cache;
     u8 fakemodule_flags;
     u8 padding;
+    u32 mediaLsnCount; // Real sector count of the media. 0 = fall back to the ISO9660 PVD Volume Space Size.
 } __attribute__((packed));
 
 struct cdvdman_settings_hdd
@@ -103,9 +104,9 @@ struct cdvdman_settings_udpfs
     int iso_handle;
 } __attribute__((packed));
 
-#define CDVDMAN_SETTINGS_DEFAULT_COMMON                    \
-    {                                                      \
-        0x68, 0x68, 0x1234, 0x39393939, "DSKID", 16, 8, 16 \
+#define CDVDMAN_SETTINGS_DEFAULT_COMMON                                \
+    {                                                                  \
+        0x68, 0x68, 0x1234, 0x39393939, "DSKID", 16, 8, 16, 0x87654321 \
     }
 #define CDVDMAN_SETTINGS_DEFAULT_HDD 0x12345678
 #define CDVDMAN_SETTINGS_DEFAULT_SMB                          \
