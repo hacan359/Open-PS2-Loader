@@ -263,6 +263,9 @@ static void rp_frame_values(int read)
         s->game_id[i] = rp_game_id[i];
     s->read_cycles = 0;
     s->frame_cycles = 0;
+    s->slots = 1; /* One buffer, see ra_snap.h */
+    s->stride = 0;
+    s->whole_every = 0; /* All of them whole */
 
     for (i = 0; i < rp_count; i++) {
         u32 size = RA_WATCH_SIZE(rp_list[i]);

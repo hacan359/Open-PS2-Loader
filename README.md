@@ -36,6 +36,12 @@ anywhere, and the loader still behaves like the OPL you know.
   [Neutrino](https://github.com/rickgaiser/neutrino) and
   [RiptOPL](https://github.com/NathanNeurotic/RiptOPL); thanks to both
   projects.
+- **Large sets every frame.** A list of up to 1440 pointer chains,
+  addresses built from two memory values, and a snapshot of more than
+  three packets sent as its changed blocks. Needs a client of the same
+  release. Uses code from
+  [croissantpigbear's fork](https://github.com/croissantpigbear/Open-PS2-Loader)
+  of this repository; thanks to the project.
 
 Softcore only, and an alpha: read the
 [limits](https://hacan359.github.io/xerabora/#limits) before you try.

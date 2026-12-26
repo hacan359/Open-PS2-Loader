@@ -28,7 +28,9 @@ extern int isceSifSetDma(SifDmaTransfer_t *dmat, int count);
 extern int isceSifDmaStat(int trid);
 
 /* Filled in by iopmgr.c while loading the IOP modules. */
-extern unsigned int ra_snap_iop; /* snapshot buffer in IOP RAM, 0 if none */
+extern unsigned int ra_snap_iop;    /* snapshot buffer in IOP RAM, 0 if none */
+extern unsigned int ra_snap_slots;  /* slots in it, see ra_snap.h */
+extern unsigned int ra_snap_stride; /* bytes between them */
 
 /* Frames to wait after the game starts before touching its memory: the
    game must load its own ELF first. About 10 seconds at 60 frames/s. */
@@ -72,10 +74,15 @@ static int ra_patch_count = 0;
 static int ra_patch_first_done = 0;
 static u32 ra_patch_writes = 0;
 
-/* Send a snapshot every ra_snap_every frames: 1 while it fits three
-   packets, 2 up to six, 3 up to nine. The wire carries at most three
-   parts a frame either way (RA_SNAP_PARTS_PER_FRAME). */
+/* Frames between two whole snapshots on the wire: 1 while a snapshot
+   fits three packets, 2 up to six, 3 up to nine. A snapshot is taken
+   every frame; raudp does the sending. */
+static unsigned int ra_whole_every = 1;
+
+/* Frames between two snapshots: 1, or 2 once the walk over a long list
+   has taken more than an eighth of a frame. */
 static unsigned int ra_snap_every = 1;
+#define RA_READ_SHARE 8
 
 /* COP0 Count, for the cost of the reads. The clock is not assumed: the
    PC gets the ticks per frame alongside. */
@@ -96,6 +103,14 @@ static inline u32 ra_ticks(void)
 #define RA_NODE_VAL(i)  ra_watch[ra_node_at + ra_node_count * 2 + (i)]
 #define RA_NODE_BASE(i) ra_watch[ra_node_at + ra_node_count * 3 + (i)]
 #define RA_NODE_MUL(i)  ra_watch[ra_node_at + ra_node_count * 4 + (i)]
+
+/* Loads or stores a word at any address, aligned or not. */
+struct ra_word
+{
+    u32 v;
+} __attribute__((packed, may_alias));
+
+#define RA_WORD(p) (((volatile struct ra_word *)(p))->v)
 
 /* Direct values plus eight bytes per chain: what a snapshot carries. */
 static int ra_snap_bytes = 0;
@@ -169,6 +184,7 @@ void RA_SetupWatchList(void)
     ra_node_count = 0;
     ra_node_at = 0;
     ra_snap_every = 1;
+    ra_whole_every = 1;
     ra_flush = config->raFlush;
 
     if (config->raWatchList == NULL || config->raWatchCount <= 0)
@@ -197,9 +213,62 @@ void RA_SetupWatchList(void)
     }
 
     parts = (ra_snap_bytes + RA_SNAP_CHUNK_BYTES - 1) / RA_SNAP_CHUNK_BYTES;
-    ra_snap_every = (unsigned int)((parts + RA_SNAP_PARTS_PER_FRAME - 1) / RA_SNAP_PARTS_PER_FRAME);
-    if (ra_snap_every == 0)
-        ra_snap_every = 1;
+    ra_whole_every = (unsigned int)((parts + RA_SNAP_PARTS_PER_FRAME - 1) / RA_SNAP_PARTS_PER_FRAME);
+    if (ra_whole_every == 0)
+        ra_whole_every = 1;
+}
+
+/* A node's bits(parent) * scale + offset, for a chain and for each
+   term of an operation. A parent among the nodes must come before node
+   first. */
+static u32 ra_term(const u8 *vals, int i, int first)
+{
+    u32 w = RA_NODE_W(i);
+    u32 parent = RA_NODE_PARENT(w);
+    u32 width = RA_NODE_WIDTH(w);
+    u32 base;
+
+    if (RA_NODE_FROM_NODE(w)) {
+        base = parent < (u32)first ? RA_NODE_VAL(parent) : 0;
+    } else if (RA_NODE_BASE(i) == 0) {
+        base = 0; /* the parent was out of range at setup */
+    } else {
+        u32 psize = RA_NODE_BASE(i) & 0xF;
+        const u8 *at = &vals[RA_NODE_BASE(i) >> 4];
+
+        if (psize == 4) {
+            base = RA_WORD(at);
+        } else {
+            base = at[0];
+            if (psize == 2)
+                base |= (u32)at[1] << 8;
+        }
+    }
+
+    base >>= RA_NODE_SHIFT(w);
+    if (width != 0 && width < 32)
+        base &= (1u << width) - 1;
+
+    return base * RA_NODE_MUL(i) + RA_NODE_OFF(i);
+}
+
+/* On 32 bits without a sign, as rcheevos does it. */
+static u32 ra_operate(u32 op, u32 a, u32 b)
+{
+    switch (op) {
+        case RA_OP_ADD:
+            return a + b;
+        case RA_OP_MUL:
+            return a * b;
+        case RA_OP_DIV:
+            return b != 0 ? a / b : 0;
+        case RA_OP_MOD:
+            return b != 0 ? a % b : 0;
+        case RA_OP_AND:
+            return a & b;
+        default:
+            return a ^ b;
+    }
 }
 
 /* One snapshot per frame.
@@ -217,6 +286,9 @@ static void ra_snap_send(void)
     u32 t0;
 
     if (ra_snap_iop == 0 || ra_watch_count == 0 || ra_snap_buf == NULL)
+        return;
+    /* No snapshot goes out when it is larger than a slot. */
+    if (ra_snap_slots > 1 && (unsigned int)RA_SNAP_DMA_SIZE(ra_snap_bytes) > ra_snap_stride)
         return;
 
     if (ra_snap_dma_id != 0 && isceSifDmaStat(ra_snap_dma_id) >= 0) {
@@ -269,12 +341,8 @@ static void ra_snap_send(void)
             for (j = 0; j < size; j++)
                 vals[off++] = 0;
         } else if (size == 4 && (addr & 3) == 0) {
-            u32 v = *(volatile u32 *)UNCACHED_SEG(addr);
-
-            vals[off++] = (u8)v;
-            vals[off++] = (u8)(v >> 8);
-            vals[off++] = (u8)(v >> 16);
-            vals[off++] = (u8)(v >> 24);
+            RA_WORD(&vals[off]) = *(volatile u32 *)UNCACHED_SEG(addr);
+            off += 4;
         } else if (size == 2 && (addr & 1) == 0) {
             u16 v = *(volatile u16 *)UNCACHED_SEG(addr);
 
@@ -290,54 +358,41 @@ static void ra_snap_send(void)
         }
     }
 
-    /* Pointer chains. Each one takes its base from what was just staged
-       -- the same value the client will see -- cuts out the bits the
-       set uses, scales them, adds the static offset and reads there,
-       byte at a time so an odd address cannot raise an address error
-       inside an interrupt handler.
-
-       The pair carries the address as well as the value, so the client
-       answers rcheevos by lookup instead of walking the chain a second
-       time: a pointer that moved between the two sides costs one read,
-       not a wrong value. Address 0 means the chain led outside memory.
-
-       The list was checked when it was loaded, but it arrives over the
-       network and this runs inside the game, so every index and size is
-       checked again here. */
+    /* Pointer chains. Each takes its base from the staged values, cuts
+       the bits, scales, adds the offset and loads from there; a pair holds
+       the address and the value. Every index and size is checked here. */
     off = ra_watch_bytes;
     for (i = 0; i < ra_node_count && off + RA_NODE_PAIR_BYTES <= ra_snap_bytes; i++) {
         u32 w = RA_NODE_W(i);
-        u32 parent = RA_NODE_PARENT(w);
         u32 size = RA_NODE_SIZE(w);
-        u32 width = RA_NODE_WIDTH(w);
-        u32 base, addr, v = 0;
+        u32 addr, v = 0;
 
-        if (size != 1 && size != 2 && size != 4) {
-            size = 0;
-            base = 0;
-        } else if (RA_NODE_FROM_NODE(w)) {
-            base = parent < (u32)i ? RA_NODE_VAL(parent) : 0;
-        } else if (RA_NODE_BASE(i) == 0) {
-            base = 0; /* the parent was out of range at setup */
-        } else {
-            u32 psize = RA_NODE_BASE(i) & 0xF;
-            const u8 *at = &vals[RA_NODE_BASE(i) >> 4];
+        /* An operation node: its value comes from two terms, not from
+           memory. */
+        if (RA_NODE_IS_OP(w) && i + 1 < ra_node_count && off + 2 * RA_NODE_PAIR_BYTES <= ra_snap_bytes) {
+            u32 a = ra_term(vals, i, i);
+            u32 b = RA_NODE_IS_CONST(RA_NODE_W(i + 1)) ? RA_NODE_OFF(i + 1) : ra_term(vals, i + 1, i);
 
-            base = at[0];
-            if (psize >= 2)
-                base |= (u32)at[1] << 8;
-            if (psize == 4)
-                base |= ((u32)at[2] << 16) | ((u32)at[3] << 24);
+            v = ra_operate(RA_NODE_OP(w), a, b);
+            RA_NODE_VAL(i) = v;
+            RA_NODE_VAL(i + 1) = 0;
+            RA_WORD(&vals[off]) = 0;
+            RA_WORD(&vals[off + 4]) = v;
+            RA_WORD(&vals[off + 8]) = 0;
+            RA_WORD(&vals[off + 12]) = 0;
+            off += 2 * RA_NODE_PAIR_BYTES;
+            i++;
+            continue;
         }
 
-        base >>= RA_NODE_SHIFT(w);
-        if (width != 0 && width < 32)
-            base &= (1u << width) - 1;
-
-        addr = (base * RA_NODE_MUL(i) + RA_NODE_OFF(i)) & 0x1FFFFFFF;
+        if (size != 1 && size != 2 && size != 4)
+            size = 0;
+        addr = ra_term(vals, i, i) & 0x1FFFFFFF;
 
         if (size == 0 || addr < RA_RAM_LOW || addr + size > RA_RAM_HIGH) {
             addr = 0;
+        } else if (size == 4 && (addr & 3) == 0) {
+            v = *(volatile u32 *)UNCACHED_SEG(addr);
         } else {
             u32 j;
 
@@ -347,18 +402,20 @@ static void ra_snap_send(void)
 
         RA_NODE_VAL(i) = v;
 
-        vals[off++] = (u8)addr;
-        vals[off++] = (u8)(addr >> 8);
-        vals[off++] = (u8)(addr >> 16);
-        vals[off++] = (u8)(addr >> 24);
-        vals[off++] = (u8)v;
-        vals[off++] = (u8)(v >> 8);
-        vals[off++] = (u8)(v >> 16);
-        vals[off++] = (u8)(v >> 24);
+        RA_WORD(&vals[off]) = addr;
+        RA_WORD(&vals[off + 4]) = v;
+        off += RA_NODE_PAIR_BYTES;
     }
 
     s->read_cycles = ra_ticks() - t0;
     s->frame_cycles = ra_frame_ticks;
+    /* A long list that costs the game too much: every second frame. */
+    if (ra_whole_every > 1 && s->read_cycles > ra_frame_ticks / RA_READ_SHARE)
+        ra_snap_every = 2;
+    s->whole_every = ra_whole_every;
+    /* The layout goes into every header for raudp. */
+    s->slots = ra_snap_slots;
+    s->stride = ra_snap_stride;
     s->seq_end = ra_snap_seq;
 
     /* Trailer after the values: the DMA copies front to back, so this is
@@ -367,7 +424,8 @@ static void ra_snap_send(void)
     *(volatile u32 *)UNCACHED_SEG(&ra_snap_buf[RA_SNAP_TRAILER_OFF(ra_snap_bytes)]) = ra_snap_seq;
 
     dmat.src = (void *)ra_snap_buf;
-    dmat.dest = (void *)ra_snap_iop;
+    /* Each snapshot goes into the next slot. */
+    dmat.dest = (void *)(ra_snap_iop + (ra_snap_slots > 1 ? (ra_snap_seq % ra_snap_slots) * ra_snap_stride : 0));
     dmat.size = RA_SNAP_DMA_SIZE(ra_snap_bytes);
     dmat.attr = 0;
 

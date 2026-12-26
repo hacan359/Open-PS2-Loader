@@ -1,0 +1,16 @@
+Snapshot slots, changes-only snapshots, the 1440 chain ceiling and
+operation nodes come from croissantpigbear's fork of this repository.
+
+Source:  https://github.com/croissantpigbear/Open-PS2-Loader, branch udpfs
+Commit:  247f9cb1 (23.12.2026), release udpfs-v1.2
+Licence: Academic Free License 3.0, the same as this repository
+
+Files:   modules/network/common/ra_snap.h, ra_watch.h,
+         modules/network/raudp/raudp.c, modules/network/rapull/rapull.c,
+         ee_core/src/ra.c, ee_core/src/iopmgr.c, src/rawatch.c,
+         src/ranet.c
+
+Changes: the UDPFS Games device, the achievement count in the games
+list, the theme additions, the per-game parental lock and the separate
+load of the telemetry module on the ministack are left out; the [FORK]
+marks are removed; comments are reworded and shortened.

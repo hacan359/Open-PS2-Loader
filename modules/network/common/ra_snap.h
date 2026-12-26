@@ -18,6 +18,11 @@
   difference means the snapshot was overwritten mid-copy and is skipped.
   The seq_end field inside the header cannot detect this: it is written
   before the values arrive.
+
+  Slots: ee_core writes snapshot seq into slot (seq % slots) of a buffer
+  of `slots` equal slots, `stride` bytes apart; both numbers ride in every
+  header. raudp sends the slots in seq order. A writer that sets slots to
+  0 or 1 (rapull) gets a single buffer.
 */
 
 #ifndef __RA_SNAP_H__
@@ -27,9 +32,9 @@
 
 #include "ra_watch.h"
 
-/* Snapshot header, 64 bytes, a multiple of 16 as SIF DMA requires. The
-   values follow, packed back to back in watch list order. Addresses are
-   not sent: the PC client generated the watch list and knows the order.
+/* Snapshot header, 72 bytes; the transfer is rounded up to 16 as SIF
+   DMA requires. The values follow, packed back to back in watch list
+   order. Addresses are not sent: the PC client generated the list.
 
    The tear check uses the trailer word after the values, not seq_end. */
 struct ra_snap
@@ -52,8 +57,16 @@ struct ra_snap
        of the frame without knowing the clock. */
     unsigned int read_cycles;
     unsigned int frame_cycles;
-    /* pad[0]: memory patches, 0 for no list, else writes made plus one. */
-    unsigned int pad[2];
+    /* The slot layout, the same in every header: see the note at the
+       top. 0 or 1 means a single buffer. */
+    unsigned int slots;
+    unsigned int stride;
+    /* Memory patches, 0 for no list, else writes made plus one. */
+    unsigned int pad[1];
+    /* Frames between two whole snapshots on the wire. 2 or 3: raudp sends
+       what changed in between, or leaves snapshots out. 0 or 1: every
+       snapshot goes whole. */
+    unsigned int whole_every;
     /* followed by bytes bytes of values, then the trailer word */
 };
 
@@ -69,6 +82,13 @@ struct ra_snap
    64-byte cache line so the EE buffer shares no line with other data */
 #define RA_SNAP_TOTAL_FOR(bytes) ((RA_SNAP_DMA_SIZE(bytes) + 63) & ~63)
 #define RA_SNAP_TOTAL            RA_SNAP_TOTAL_FOR(RA_SNAP_MAX_BYTES)
+
+/* Slots ee_core requests; fewer when the IOP heap cannot spare them */
+#define RA_SNAP_SLOTS 4
+
+/* The most IOP memory for three or four slots. A longer snapshot gets
+   two. */
+#define RA_SNAP_SLOTS_BYTES (32 * 1024)
 
 /* PC -> game side: raudp DMAs this 16-byte record into an ee_core buffer
    whose address came as a load argument; the VBLANK handler treats a new

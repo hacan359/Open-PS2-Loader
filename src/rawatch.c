@@ -26,6 +26,13 @@
 #include "modules/network/common/ra_watch.h"
 #include "modules/network/common/ra_snap.h"
 
+/* The memory a game loads into, the words a node takes in the block
+   and the boundary the block and its snapshot buffer start on. */
+#define RA_GAME_LOW         0x00100000
+#define RA_GAME_HIGH        0x02000000
+#define RA_BLOCK_NODE_WORDS 5
+#define RA_BLOCK_ALIGN      64
+
 static unsigned int gWatchList[RA_WATCH_MAX];
 static int gWatchCount = 0;
 static int gWatchBytes = 0;
@@ -103,15 +110,12 @@ static int CheckEntries(const unsigned int *ents, int count, int bytes)
     return 0;
 }
 
-/* Takes the chain list if it is sound, drops all of it otherwise.
-
-   ee_core walks these in an interrupt handler with the game running, so
-   nothing is checked there: a parent must already be resolved when its
-   child is read, and a size must be one the reader knows. A list that
-   breaks either rule is thrown away whole rather than half-used. */
-static void TakeNodes(const struct ra_node *nodes, unsigned int count)
+/* Takes the chain list if it is sound, drops all of it otherwise: a
+   parent must come before its child, each size must be a supported one,
+   and with ops an operation node must have its second term. */
+static void TakeNodes(const struct ra_node *nodes, unsigned int count, int ops)
 {
-    unsigned int i;
+    unsigned int i, first;
 
     gNodeCount = 0;
 
@@ -132,13 +136,37 @@ static void TakeNodes(const struct ra_node *nodes, unsigned int count)
         unsigned int parent = RA_NODE_PARENT(nodes[i].w);
         unsigned int size = RA_NODE_SIZE(nodes[i].w);
 
+        first = i;
+        /* Only a list with ops has operation nodes; bit 27 is never set,
+           nor the bits above an operation node's own on any other node. */
+        if (RA_NODE_KIND(nodes[i].w) != 0 &&
+            (!ops || (RA_NODE_KIND(nodes[i].w) & 1) || ((nodes[i].w >> 31) != 0 && !RA_NODE_IS_OP(nodes[i].w)) ||
+             (!RA_NODE_IS_OP(nodes[i].w) && !RA_NODE_IS_TERM2(nodes[i].w)))) {
+            LOG("RA: chain %u is of a kind the list should not have; dropping the chains\n", i);
+            return;
+        }
+        if (RA_NODE_IS_OP(nodes[i].w)) {
+            if (RA_NODE_OP(nodes[i].w) > RA_OP_XOR || i + 1 >= count || !RA_NODE_IS_TERM2(nodes[i + 1].w)) {
+                LOG("RA: chain %u has an operation this build does not handle; dropping the chains\n", i);
+                return;
+            }
+        } else if (RA_NODE_IS_TERM2(nodes[i].w)) {
+            if (i == 0 || !RA_NODE_IS_OP(nodes[i - 1].w)) {
+                LOG("RA: chain %u belongs to no operation; dropping the chains\n", i);
+                return;
+            }
+            if (RA_NODE_IS_CONST(nodes[i].w))
+                continue;
+            first = i - 1;
+        }
+
         if (size != 1 && size != 2 && size != 4) {
             LOG("RA: chain %u reads %u bytes; dropping the chains\n", i, size);
             return;
         }
 
         if (RA_NODE_FROM_NODE(nodes[i].w)) {
-            if (parent >= i) {
+            if (parent >= first) {
                 LOG("RA: chain %u waits on chain %u; dropping the chains\n", i, parent);
                 return;
             }
@@ -188,7 +216,7 @@ static void TakePatches(const struct ra_patch *patches, unsigned int word)
             return;
         }
 
-        if (addr < 0x00100000 || addr + size > 0x02000000) {
+        if (addr < RA_GAME_LOW || addr + size > RA_GAME_HIGH) {
             LOG("RA: patch entry %u at %08X is outside the game; dropping the patches\n", i, addr);
             return;
         }
@@ -217,7 +245,7 @@ unsigned int GetPatchKinds(void)
    Module storage is the one region below the game that survives the
    launch, because the IOP modules in it are reloaded at every IOP
    reset. The block follows them and is sized to the set: a few hundred
-   bytes for most games, under 40 KB at the ceilings.
+   bytes for most games, under 66 KB at the ceilings.
 
    Layout, in words: entries[count], then nodes as (w, offset) pairs,
    then two scratch words per node for ee_core, then one scale per
@@ -230,7 +258,7 @@ static void *gBlockSnap = NULL;
 
 static void *align64(const void *p)
 {
-    return (void *)(((u32)p + 63) & ~63);
+    return (void *)(((u32)p + RA_BLOCK_ALIGN - 1) & ~(RA_BLOCK_ALIGN - 1));
 }
 
 void *PlaceWatchBlock(void *at)
@@ -248,7 +276,21 @@ void *PlaceWatchBlock(void *at)
         return at;
 
     words = (u32 *)align64(at);
-    nwords = gWatchCount + gNodeCount * 5;
+
+    /* The chains stay out when the block would reach the address a game
+       loads at, or the top of memory for a block placed above it. */
+    if (gNodeCount > 0) {
+        u32 limit = (u32)words < RA_GAME_LOW ? RA_GAME_LOW : RA_GAME_HIGH;
+        u32 need = (gWatchCount + gNodeCount * RA_BLOCK_NODE_WORDS) * sizeof(u32) + gPatchCount * sizeof(struct ra_patch) +
+                   2 * RA_BLOCK_ALIGN + RA_SNAP_TOTAL_FOR(gWatchBytes + gNodeCount * RA_NODE_PAIR_BYTES);
+
+        if ((u32)words + need > limit) {
+            LOG("RA: no room for %d pointer chains below %08X; dropping them\n", gNodeCount, limit);
+            gNodeCount = 0;
+        }
+    }
+
+    nwords = gWatchCount + gNodeCount * RA_BLOCK_NODE_WORDS;
 
     memcpy(words, gWatchList, gWatchCount * sizeof(u32));
     if (gNodeCount > 0) {
@@ -410,11 +452,11 @@ int SetWatchList(const void *data, int len, const char *startup)
         if (left >= (int)sizeof(struct ra_node_file)) {
             const struct ra_node_file *nf = (const struct ra_node_file *)tail;
 
-            if (nf->magic == RA_NODE_MAGIC && nf->count <= RA_NODE_MAX &&
+            if ((nf->magic == RA_NODE_MAGIC || nf->magic == RA_NODE_MAGIC_OPS) && nf->count <= RA_NODE_MAX &&
                 left >= (int)(sizeof(*nf) + nf->count * sizeof(struct ra_node))) {
                 int used = (int)(sizeof(*nf) + nf->count * sizeof(struct ra_node));
 
-                TakeNodes((const struct ra_node *)(nf + 1), nf->count);
+                TakeNodes((const struct ra_node *)(nf + 1), nf->count, nf->magic == RA_NODE_MAGIC_OPS);
                 tail += used;
                 left -= used;
             }
@@ -540,12 +582,12 @@ int LoadWatchList(const char *path, const char *startup)
         struct ra_hash_file hf;
         int have = read(fd, &nf, sizeof(nf));
 
-        if (have == (int)sizeof(nf) && nf.magic == RA_NODE_MAGIC &&
+        if (have == (int)sizeof(nf) && (nf.magic == RA_NODE_MAGIC || nf.magic == RA_NODE_MAGIC_OPS) &&
             nf.count > 0 && nf.count <= RA_NODE_MAX) {
             int want = (int)(nf.count * sizeof(struct ra_node));
 
             if (read(fd, gNodeList, want) == want)
-                TakeNodes(gNodeList, nf.count);
+                TakeNodes(gNodeList, nf.count, nf.magic == RA_NODE_MAGIC_OPS);
             have = read(fd, &nf, sizeof(nf));
         }
 
